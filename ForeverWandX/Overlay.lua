@@ -217,7 +217,7 @@ function NS.UpdateOverlay()
     local shouldShow = false
     if previewActive then
         shouldShow = targetBtn:IsVisible() and true or false
-    elseif NS.isActive and NS.inCombat and not IsSpecialActionBarActive() then
+    elseif NS.isActive and NS.HasAttackableTarget() and not IsSpecialActionBarActive() then
         shouldShow = targetBtn:IsVisible() and true or false
     end
 

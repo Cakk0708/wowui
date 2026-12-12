@@ -5,7 +5,7 @@ NS.SHOOT_SPELL_ID = 5019
 NS.RANGED_SLOT_ID = INVSLOT_RANGED or 18
 NS.TARGET_KEY = "PAD3" -- Xbox X button in Blizzard native GamePad mode
 NS.TARGET_BUTTON_NAME = "GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton5"
-NS.COMBAT_STATE_COND = "[combat,nooverridebar,novehicleui,nopossessbar] on; off"
+NS.SHOOT_STATE_COND = "[harm,nodead,nooverridebar,novehicleui,nopossessbar] on; off"
 
 NS.ALLOWED_CLASSES = {
     MAGE = true,
@@ -22,7 +22,6 @@ local DEFAULTS = {
 -- Runtime state
 NS.db = nil
 NS.isActive = false
-NS.inCombat = false
 NS.isAutoShooting = false
 NS.pendingRefresh = false
 NS.driverRegistered = false
@@ -117,6 +116,19 @@ function NS.IsGamePadEnabled()
     return false
 end
 
+function NS.HasAttackableTarget()
+    local ok, canAttack = pcall(function()
+        if not UnitExists("target") then
+            return false
+        end
+        if UnitIsDeadOrGhost("target") then
+            return false
+        end
+        return UnitCanAttack("player", "target") and true or false
+    end)
+    return ok and canAttack == true
+end
+
 function NS.ShouldActivate()
     if not NS.db or not NS.db.enabled then
         return false, "disabled"
@@ -148,11 +160,11 @@ shootButton:RegisterForClicks("AnyDown", "AnyUp")
 shootButton:SetAttribute("type", "spell")
 NS.shootButton = shootButton
 
--- Restricted state handler: securely toggles PAD3 override binding on combat enter/leave
+-- Restricted state handler: securely toggles PAD3 override binding when targeting a living attackable target
 local stateHandler = CreateFrame("Frame", "ForeverWandXStateHandler", UIParent, "SecureHandlerStateTemplate")
 stateHandler:SetAttribute("fwx_key", NS.TARGET_KEY)
 stateHandler:SetAttribute("fwx_button", "ForeverWandXShootButton")
-stateHandler:SetAttribute("_onstate-combat", [[
+stateHandler:SetAttribute("_onstate-shoot", [[
     if newstate == "on" then
         local key = self:GetAttribute("fwx_key")
         local btn = self:GetAttribute("fwx_button")
@@ -178,18 +190,18 @@ function NS.RefreshBindingState()
     if shouldEnable then
         shootButton:SetAttribute("spell", info)
         if not NS.driverRegistered then
-            RegisterStateDriver(stateHandler, "combat", NS.COMBAT_STATE_COND)
+            RegisterStateDriver(stateHandler, "shoot", NS.SHOOT_STATE_COND)
             NS.driverRegistered = true
         end
         NS.isActive = true
-        NS.Debug("已激活战斗中 X(PAD3) -> " .. info .. "（脱战自动还原）")
+        NS.Debug("已激活：选中可攻击目标时 X(PAD3) -> " .. info .. "（否则自动还原）")
     else
         if NS.driverRegistered then
-            UnregisterStateDriver(stateHandler, "combat")
+            UnregisterStateDriver(stateHandler, "shoot")
             NS.driverRegistered = false
         end
         ClearOverrideBindings(stateHandler)
-        stateHandler:SetAttribute("state-combat", "off")
+        stateHandler:SetAttribute("state-shoot", "off")
         NS.isActive = false
         NS.Debug("已停用（原因: " .. tostring(info) .. "）")
     end
@@ -210,6 +222,10 @@ eventFrame:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
 eventFrame:RegisterEvent("GAME_PAD_CONNECTED")
 eventFrame:RegisterEvent("GAME_PAD_DISCONNECTED")
 eventFrame:RegisterEvent("CVAR_UPDATE")
+eventFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+eventFrame:RegisterUnitEvent("UNIT_FLAGS", "target")
+eventFrame:RegisterUnitEvent("UNIT_FACTION", "target")
+eventFrame:RegisterUnitEvent("UNIT_HEALTH", "target")
 eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 eventFrame:RegisterEvent("START_AUTOREPEAT_SPELL")
@@ -233,11 +249,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             end
         end
         NS.db = ForeverWandXDB
-        NS.inCombat = InCombatLockdown() and true or false
         NS.RefreshBindingState()
 
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
-        NS.inCombat = InCombatLockdown() and true or false
         NS.RefreshBindingState()
         if NS.TryAnchorOverlay then
             NS.TryAnchorOverlay()
@@ -262,17 +276,24 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             NS.RefreshBindingState()
         end
 
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        NS.Debug("目标变更：可攻击=" .. tostring(NS.HasAttackableTarget()))
+        if NS.UpdateOverlay then
+            NS.UpdateOverlay()
+        end
+
+    elseif event == "UNIT_FLAGS" or event == "UNIT_FACTION" or event == "UNIT_HEALTH" then
+        if arg1 == "target" and NS.UpdateOverlay then
+            NS.UpdateOverlay()
+        end
+
     elseif event == "PLAYER_REGEN_DISABLED" then
-        NS.inCombat = true
-        NS.Debug("进入战斗：PAD3 切换为射击")
         if NS.UpdateOverlay then
             NS.UpdateOverlay()
         end
 
     elseif event == "PLAYER_REGEN_ENABLED" then
-        NS.inCombat = false
         NS.isAutoShooting = false
-        NS.Debug("脱离战斗：PAD3 已还原为默认按键")
         if NS.pendingRefresh then
             NS.RefreshBindingState()
         elseif NS.UpdateOverlay then
@@ -319,10 +340,10 @@ local function PrintStatus()
     NS.Print("原生手柄模式: " .. (NS.IsGamePadEnabled() and "已开启" or "未开启"))
     NS.Print("装备魔杖: " .. (NS.HasWandEquipped() and "是" or "否"))
     NS.Print("学会射击(5019): " .. (NS.IsShootKnown() and ("是 (" .. tostring(NS.GetShootSpellName()) .. ")") or "否"))
-    NS.Print("驱动器状态: " .. (NS.isActive and "|cff00ff00就绪（仅战斗中接管 PAD3）|r" or ("|cffffaa00未激活: " .. tostring(info) .. "|r")))
+    NS.Print("驱动器状态: " .. (NS.isActive and "|cff00ff00就绪（选中可攻击目标时接管 PAD3）|r" or ("|cffffaa00未激活: " .. tostring(info) .. "|r")))
     NS.Print("原生 X 键按钮: " .. targetInfo)
     if shouldEnable then
-        NS.Print("战斗状态: " .. (NS.inCombat and "|cffff6600战斗中（当前 X = 射击）|r" or "|cff00ff00非战斗（当前 X = 原生默认）|r"))
+        NS.Print("目标状态: " .. (NS.HasAttackableTarget() and "|cffff6600可攻击存活目标（当前 X = 射击）|r" or "|cff00ff00无可攻击目标（当前 X = 原生默认）|r"))
     end
 end
 
@@ -338,7 +359,7 @@ SlashCmdList["FOREVERWANDX"] = function(msg)
         NS.RefreshBindingState()
     elseif cmd == "icon" then
         NS.db.showOverlay = not NS.db.showOverlay
-        NS.Print("战斗中图标覆盖已" .. (NS.db.showOverlay and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
+        NS.Print("图标覆盖已" .. (NS.db.showOverlay and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
         if NS.UpdateOverlay then
             NS.UpdateOverlay()
         end

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: ForeverWandX
-## Notes: In WoW: Forever native GamePad mode, binds Xbox X (PAD3) to Wand Shoot while in combat for Mage, Warlock, and Priest, restoring default out of combat.
-## Notes-zhCN: 在无限服暴雪原生手柄模式下，为法师、术士、牧师在战斗中将 Xbox X 键(PAD3)切换为魔杖“射击”，脱战自动还原为默认按键。
+## Notes: In WoW: Forever native GamePad mode, binds Xbox X (PAD3) to Wand Shoot when targeting a living attackable enemy for Mage, Warlock, and Priest, restoring default otherwise.
+## Notes-zhCN: 在无限服暴雪原生手柄模式下，为法师、术士、牧师在选中存活的可攻击目标时将 Xbox X 键(PAD3)切换为魔杖“射击”，否则自动还原为默认按键。
 ## Author: ForeverWandX
 ## Version: 0.1.0
 ## SavedVariablesPerCharacter: ForeverWandXDB
