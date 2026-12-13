@@ -5,7 +5,7 @@ NS.SHOOT_SPELL_ID = 5019
 NS.RANGED_SLOT_ID = INVSLOT_RANGED or 18
 NS.TARGET_KEY = "PAD3" -- Xbox X button in Blizzard native GamePad mode
 NS.TARGET_BUTTON_NAME = "GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton5"
-NS.SHOOT_STATE_COND = "[harm,nodead,nooverridebar,novehicleui,nopossessbar] on; off"
+NS.SHOOT_STATE_COND = "[nomod,harm,nodead,nooverridebar,novehicleui,nopossessbar] on; off"
 
 NS.ALLOWED_CLASSES = {
     MAGE = true,
@@ -157,7 +157,7 @@ local shootButton = CreateFrame("Button", "ForeverWandXShootButton", UIParent, "
 -- Register both Down and Up so SecureActionButtonTemplate honors ActionButtonUseKeyDown
 -- and triggers exactly once per press without double-toggling.
 shootButton:RegisterForClicks("AnyDown", "AnyUp")
-shootButton:SetAttribute("type", "spell")
+shootButton:SetAttribute("useOnKeyDown", true)
 NS.shootButton = shootButton
 
 -- Restricted state handler: securely toggles PAD3 override binding when targeting a living attackable target
@@ -169,13 +169,66 @@ stateHandler:SetAttribute("_onstate-shoot", [[
         local key = self:GetAttribute("fwx_key")
         local btn = self:GetAttribute("fwx_button")
         if key and btn then
-            self:SetBindingClick(true, key, btn, "LeftButton")
+            self:SetBindingClick(false, key, btn, "LeftButton")
         end
     else
         self:ClearBindings()
     end
 ]])
 NS.stateHandler = stateHandler
+
+-- Forever switches bars without changing the PAD3 binding. ShowHighlight raises
+-- the selected bar above its peers. Read the live storage ID on key down only,
+-- so a page change or releasing a trigger first cannot redirect the key up.
+SecureHandlerWrapScript(shootButton, "PreClick", stateHandler, [[
+    if down then
+        local level = self:GetFrameRef("topBar"):GetFrameLevel()
+        local route = "topBar"
+        if self:GetFrameRef("leftBar"):GetFrameLevel() > level then
+            route = "leftBar"
+        elseif self:GetFrameRef("rightBar"):GetFrameLevel() > level then
+            route = "rightBar"
+        elseif self:GetFrameRef("bottomBar"):GetFrameLevel() > level then
+            route = "bottomBar"
+        end
+        self:SetAttribute("fwx_route", route)
+        if route == "topBar" then
+            self:SetAttribute("type", "spell")
+        else
+            local slot = self:GetFrameRef(route .. "Button"):GetID()
+            self:SetAttribute("action", slot)
+            self:SetAttribute("type", slot > 0 and "action" or nil)
+        end
+    end
+]])
+
+local watchedPage
+local function PrepareBars()
+    local page = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
+    local bars = page and page.actionBars
+    if not bars then return false end
+    for _, name in ipairs({"topBar", "leftBar", "rightBar", "bottomBar"}) do
+        local bar = bars[name]
+        local button = bar and bar.actionButtons and bar.actionButtons[5] -- PAD3 / GAMEPADACTIONBUTTON5
+        if not button then return false end
+        SecureHandlerSetFrameRef(shootButton, name, bar)
+        SecureHandlerSetFrameRef(shootButton, name .. "Button", button)
+    end
+    if watchedPage ~= page and page.RegisterActiveActionBarUpdatedCallback then
+        page:RegisterActiveActionBarUpdatedCallback(function()
+            if NS.UpdateOverlay then NS.UpdateOverlay() end
+        end, NS)
+        watchedPage = page
+    end
+    return true
+end
+
+-- Mirror the secure decision, including modifier changes while the target stays the same.
+stateHandler:HookScript("OnAttributeChanged", function(_, name)
+    if name == "state-shoot" and NS.UpdateOverlay then
+        NS.UpdateOverlay()
+    end
+end)
 
 function NS.RefreshBindingState()
     if InCombatLockdown() then
@@ -187,6 +240,9 @@ function NS.RefreshBindingState()
     NS.pendingRefresh = false
     local shouldEnable, info = NS.ShouldActivate()
 
+    if shouldEnable and not PrepareBars() then
+        shouldEnable, info = false, "gamepad_bars_pending"
+    end
     if shouldEnable then
         shootButton:SetAttribute("spell", info)
         if not NS.driverRegistered then
@@ -343,7 +399,11 @@ local function PrintStatus()
     NS.Print("驱动器状态: " .. (NS.isActive and "|cff00ff00就绪（选中可攻击目标时接管 PAD3）|r" or ("|cffffaa00未激活: " .. tostring(info) .. "|r")))
     NS.Print("原生 X 键按钮: " .. targetInfo)
     if shouldEnable then
-        NS.Print("目标状态: " .. (NS.HasAttackableTarget() and "|cffff6600可攻击存活目标（当前 X = 射击）|r" or "|cff00ff00无可攻击目标（当前 X = 原生默认）|r"))
+        NS.Print("目标状态: " .. (NS.HasAttackableTarget() and "|cffff6600可攻击存活目标|r" or "|cff00ff00无可攻击目标|r"))
+        NS.Print("上次按键所在栏: " .. tostring(shootButton:GetAttribute("fwx_route")) ..
+            "，执行类型: " .. tostring(shootButton:GetAttribute("type")))
+        NS.Print("射击驱动: " .. tostring(stateHandler:GetAttribute("state-shoot")) ..
+            "，PAD3 实际绑定: " .. tostring(GetBindingAction(NS.TARGET_KEY, true)))
     end
 end
 

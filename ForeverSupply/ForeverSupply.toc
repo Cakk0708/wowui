@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: ForeverSupply - 智能补给
+## Notes: Class-independent smart supply slots (priority item/spell lists) with Mage and Warlock presets, native action-bar macros, config dialog and minimap button for WoW: Forever.
+## Notes-zhCN: 不限职业的智能补给栏位（物品/技能优先级列表），内置法师造食造水与术士治疗石灵魂石预设，支持原生技能栏宏、可视化配置弹窗与小地图图标。
+## Author: ForeverSupply
+## Version: 0.3.0
+## SavedVariablesPerCharacter: ForeverSupplyDB
+
+Supplies.lua
+Core.lua
+Options.lua
+Minimap.lua

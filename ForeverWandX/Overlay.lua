@@ -214,10 +214,13 @@ function NS.UpdateOverlay()
         SyncLayeringFromTarget(targetBtn)
     end
 
+    local page = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
     local shouldShow = false
     if previewActive then
         shouldShow = targetBtn:IsVisible() and true or false
-    elseif NS.isActive and NS.HasAttackableTarget() and not IsSpecialActionBarActive() then
+    elseif NS.isActive and NS.stateHandler:GetAttribute("state-shoot") == "on"
+        and page and page.actionBars and page:GetActiveBar() == page.actionBars.topBar
+        and NS.HasAttackableTarget() and not IsSpecialActionBarActive() then
         shouldShow = targetBtn:IsVisible() and true or false
     end
 

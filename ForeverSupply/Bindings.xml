@@ -1,0 +1,8 @@
+<Bindings>
+  <Binding name="CLICK ForeverSupplySlot1:LeftButton" header="FOREVERSUPPLY"/>
+  <Binding name="CLICK ForeverSupplySlot2:LeftButton"/>
+  <Binding name="CLICK ForeverSupplySlot3:LeftButton"/>
+  <Binding name="CLICK ForeverSupplySlot4:LeftButton"/>
+  <Binding name="CLICK ForeverSupplySlot5:LeftButton"/>
+  <Binding name="CLICK ForeverSupplySlot6:LeftButton"/>
+</Bindings>
