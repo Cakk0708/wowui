@@ -16,8 +16,17 @@ NS.ALLOWED_CLASSES = {
 local DEFAULTS = {
     enabled = true,
     showOverlay = true,
+    rangeWarning = true,
     debug = false,
+    allowPull = true, loginHint = false,
+    showMinimapButton = true, minimapAngle = 220,
+    scale = 100, opacity = 100, offsetX = 0, offsetY = 0, backdrop = true,
+    glowMode = 1, glowColor = 1, glowStrength = 95, pulseTime = 55,
+    swipe = true, numbers = false, edge = false,
+    shootSound = true,
+    startCue = false, stopCue = false,
 }
+NS.VERSION = "1.1.1"
 
 -- Runtime state
 NS.db = nil
@@ -28,12 +37,12 @@ NS.driverRegistered = false
 
 -- Print helpers
 function NS.Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[ForeverWandX]|r " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33ccff[射击助手]|r " .. tostring(msg))
 end
 
 function NS.Debug(msg)
     if NS.db and NS.db.debug then
-        DEFAULT_CHAT_FRAME:AddMessage("|cff9999ff[ForeverWandX Debug]|r " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cff9999ff[射击助手 调试]|r " .. tostring(msg))
     end
 end
 
@@ -245,8 +254,19 @@ function NS.RefreshBindingState()
     end
     if shouldEnable then
         shootButton:SetAttribute("spell", info)
+        local condition = NS.SHOOT_STATE_COND
+        if not NS.db.allowPull then
+            condition = condition:gsub("nomod", "combat,nomod")
+        end
+        if NS.driverRegistered and NS.condition ~= condition then
+            UnregisterStateDriver(stateHandler, "shoot")
+            ClearOverrideBindings(stateHandler)
+            stateHandler:SetAttribute("state-shoot", "off")
+            NS.driverRegistered = false
+        end
         if not NS.driverRegistered then
-            RegisterStateDriver(stateHandler, "shoot", NS.SHOOT_STATE_COND)
+            RegisterStateDriver(stateHandler, "shoot", condition)
+            NS.condition = condition
             NS.driverRegistered = true
         end
         NS.isActive = true
@@ -262,16 +282,17 @@ function NS.RefreshBindingState()
         NS.Debug("已停用（原因: " .. tostring(info) .. "）")
     end
 
-    if NS.UpdateOverlay then
-        NS.UpdateOverlay()
-    end
+    NS.UpdateMinimapStatus()
+    NS.UpdateOverlay()
 end
 
 -- Event driver
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
+eventFrame:RegisterEvent("PLAYER_LOGOUT")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+eventFrame:RegisterEvent("UI_SCALE_CHANGED")
 eventFrame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 eventFrame:RegisterEvent("SPELLS_CHANGED")
 eventFrame:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
@@ -300,15 +321,22 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
             ForeverWandXDB = {}
         end
         for k, v in pairs(DEFAULTS) do
-            if ForeverWandXDB[k] == nil then
+            if type(ForeverWandXDB[k]) ~= type(v) then
                 ForeverWandXDB[k] = v
             end
         end
         NS.db = ForeverWandXDB
+        NS.ApplySoundSettings()
+        NS.ApplyAppearance()
         NS.RefreshBindingState()
 
+    elseif event == "UI_SCALE_CHANGED" then
+        if NS.db then NS.TryAnchorOverlay() end
+    elseif event == "PLAYER_LOGOUT" then
+        NS.ApplySoundSettings(true)
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
         NS.RefreshBindingState()
+        if event == "PLAYER_LOGIN" and NS.db.loginHint then NS.Print(NS.Status()) end
         if NS.TryAnchorOverlay then
             NS.TryAnchorOverlay()
         end
@@ -344,12 +372,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
 
     elseif event == "PLAYER_REGEN_DISABLED" then
+        NS.StopPreview()
         if NS.UpdateOverlay then
             NS.UpdateOverlay()
         end
 
     elseif event == "PLAYER_REGEN_ENABLED" then
         NS.isAutoShooting = false
+        NS.UpdateMinimapStatus()
         if NS.pendingRefresh then
             NS.RefreshBindingState()
         elseif NS.UpdateOverlay then
@@ -357,13 +387,17 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
 
     elseif event == "START_AUTOREPEAT_SPELL" then
+        if not NS.isAutoShooting then NS.PlayCue(true) end
         NS.isAutoShooting = true
+        NS.UpdateMinimapStatus()
         if NS.UpdateOverlayGlow then
             NS.UpdateOverlayGlow()
         end
 
     elseif event == "STOP_AUTOREPEAT_SPELL" then
+        if NS.isAutoShooting then NS.PlayCue(false) end
         NS.isAutoShooting = false
+        NS.UpdateMinimapStatus()
         if NS.UpdateOverlayGlow then
             NS.UpdateOverlayGlow()
         end
@@ -381,6 +415,38 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
 end)
 
 -- Slash commands
+local inactiveHints = {
+    disabled = "助手已关闭，输入 /fwx toggle 开启",
+    class = "仅支持法师、术士和牧师",
+    gamepad_off = "请开启原生手柄模式",
+    no_wand = "请装备魔杖",
+    no_spell = "尚未学会“射击”",
+    no_spell_name = "暂时无法读取“射击”技能",
+}
+
+local function ShootStatus(shouldEnable, info)
+    if NS.pendingRefresh then
+        return "等待脱战后刷新射击绑定"
+    elseif not shouldEnable then
+        return inactiveHints[info] or info
+    elseif not NS.isActive then
+        return "等待原生手柄动作条加载"
+    elseif not NS.db.allowPull and not InCombatLockdown() then
+        return "仅战斗中接管 X 键"
+    elseif not NS.HasAttackableTarget() then
+        return "请选中存活的可攻击目标"
+    elseif not NS.IsShootActionActive() then
+        return NS.isAutoShooting and "正在连射，当前 X 键保留原功能" or "当前 X 键保留原功能"
+    elseif NS.isAutoShooting then
+        return "正在连射，单按 X 停止"
+    end
+    return "单按 X 开始魔杖射击"
+end
+
+function NS.Status()
+    return ShootStatus(NS.ShouldActivate())
+end
+
 local function PrintStatus()
     local _, classFile = UnitClass("player")
     local shouldEnable, info = NS.ShouldActivate()
@@ -389,14 +455,19 @@ local function PrintStatus()
         "已找到 (" .. tostring(targetBtn:GetFrameStrata()) .. " / L" .. tostring(targetBtn:GetFrameLevel()) .. ")"
     ) or "未找到（可能未处于原生手柄界面）"
 
+    NS.Print(ShootStatus(shouldEnable, info))
     NS.Print("====== 状态诊断 ======")
     NS.Print("插件开关: " .. (NS.db.enabled and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
     NS.Print("图标覆盖: " .. (NS.db.showOverlay and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
+    NS.Print(NS.SoundStatus())
     NS.Print("当前职业: " .. tostring(classFile) .. (NS.IsAllowedClass() and " (支持)" or " (不支持)"))
     NS.Print("原生手柄模式: " .. (NS.IsGamePadEnabled() and "已开启" or "未开启"))
     NS.Print("装备魔杖: " .. (NS.HasWandEquipped() and "是" or "否"))
     NS.Print("学会射击(5019): " .. (NS.IsShootKnown() and ("是 (" .. tostring(NS.GetShootSpellName()) .. ")") or "否"))
-    NS.Print("驱动器状态: " .. (NS.isActive and "|cff00ff00就绪（选中可攻击目标时接管 PAD3）|r" or ("|cffffaa00未激活: " .. tostring(info) .. "|r")))
+    if shouldEnable and not NS.isActive then
+        info = NS.pendingRefresh and "等待脱战刷新" or "等待手柄动作条"
+    end
+    NS.Print("驱动器状态: " .. (NS.isActive and "|cff00ff00就绪|r" or ("|cffffaa00未激活: " .. tostring(info) .. "|r")))
     NS.Print("原生 X 键按钮: " .. targetInfo)
     if shouldEnable then
         NS.Print("目标状态: " .. (NS.HasAttackableTarget() and "|cffff6600可攻击存活目标|r" or "|cff00ff00无可攻击目标|r"))
@@ -407,30 +478,55 @@ local function PrintStatus()
     end
 end
 
+function NS.SetOption(key, value)
+    if key then
+        NS.db[key] = value
+    else
+        for k, v in pairs(DEFAULTS) do NS.db[k] = v end
+    end
+    if not key or key == "enabled" or key == "allowPull" then
+        NS.RefreshBindingState()
+        if NS.pendingRefresh then NS.Print("按键设置将在脱战后生效。") end
+    end
+    if not key or key == "enabled" or key == "shootSound" then
+        NS.ApplySoundSettings()
+    end
+    if not key or key == "showOverlay" or key == "rangeWarning" or key == "scale" or key == "opacity"
+        or key == "offsetX" or key == "offsetY" or key == "backdrop" or key == "pulseTime"
+        or key == "swipe" or key == "numbers" or key == "edge" or key:match("^glow") then
+        NS.ApplyAppearance()
+    end
+    if not key or key == "enabled" or key == "showMinimapButton" then
+        NS.UpdateMinimapButtonVisibility()
+    end
+    NS.RefreshConfigWindow()
+end
+
+local toggles = {
+    toggle = {"enabled", "射击助手"}, icon = {"showOverlay", "图标覆盖"},
+    debug = {"debug", "调试日志"}, minimap = {"showMinimapButton", "小地图按钮"},
+    sound = {"shootSound", "魔杖射击音效"},
+}
 SLASH_FOREVERWANDX1 = "/fwx"
 SLASH_FOREVERWANDX2 = "/foreverwandx"
 SlashCmdList["FOREVERWANDX"] = function(msg)
     local cmd = strtrim((msg or ""):lower())
-    if cmd == "" or cmd == "status" then
+    local toggle = toggles[cmd]
+    if cmd == "" or cmd == "config" then
+        NS.ToggleConfigWindow()
+    elseif cmd == "status" then
         PrintStatus()
-    elseif cmd == "toggle" then
-        NS.db.enabled = not NS.db.enabled
-        NS.Print("插件已" .. (NS.db.enabled and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
-        NS.RefreshBindingState()
-    elseif cmd == "icon" then
-        NS.db.showOverlay = not NS.db.showOverlay
-        NS.Print("图标覆盖已" .. (NS.db.showOverlay and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
-        if NS.UpdateOverlay then
-            NS.UpdateOverlay()
-        end
+    elseif cmd == "sound" and not NS.CanMute() then
+        NS.Print(NS.SoundStatus())
+    elseif toggle then
+        local key = toggle[1]
+        NS.SetOption(key, not NS.db[key])
+        NS.Print(cmd == "sound" and NS.SoundStatus() or toggle[2] .. (NS.db[key] and "已开启" or "已关闭"))
     elseif cmd == "preview" then
-        if NS.PreviewOverlay then
-            NS.PreviewOverlay(5)
-        end
-    elseif cmd == "debug" then
-        NS.db.debug = not NS.db.debug
-        NS.Print("调试日志已" .. (NS.db.debug and "|cff00ff00开启|r" or "|cffff3333关闭|r"))
+        NS.PreviewOverlay(5)
+    elseif cmd == "reset" then
+        NS.ConfirmReset()
     else
-        NS.Print("可用命令: /fwx status | toggle | icon | preview | debug")
+        NS.Print("/fwx config | status | toggle | icon | sound | minimap | preview | debug | reset | help")
     end
 end

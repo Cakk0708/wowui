@@ -1,12 +1,17 @@
 local _, NS = ...
 
-local HUD_WIDTH = 264
+local DEFAULT_HUD_WIDTH = 343 -- 264 * 1.3
 local STANDARD_BASE_HEIGHT = 166
 local DRAWER_HEIGHT = 156
-local MINI_WIDTH = 304
+local MINI_EXTRA = 40
 local MINI_HEIGHT = 28
 
 local hudFrame
+
+local function GetHUDWidth()
+    local w = NS.db and NS.db.width or DEFAULT_HUD_WIDTH
+    return math.max(220, math.min(600, w))
+end
 local detailFrame
 
 -- StaticPopup for safe session reset confirmation
@@ -111,14 +116,18 @@ function NS.ApplyHUDAppearance()
     hudFrame:SetShown(shouldShow)
 
     if db.miniMode then
-        hudFrame:SetSize(MINI_WIDTH, MINI_HEIGHT)
+        hudFrame:SetSize(GetHUDWidth() + MINI_EXTRA, MINI_HEIGHT)
         hudFrame.standardContainer:Hide()
         hudFrame.miniContainer:Show()
     else
         hudFrame.miniContainer:Hide()
         hudFrame.standardContainer:Show()
         local totalH = STANDARD_BASE_HEIGHT + (db.lootExpanded and DRAWER_HEIGHT or 0)
-        hudFrame:SetSize(HUD_WIDTH, totalH)
+        hudFrame:SetSize(GetHUDWidth(), totalH)
+        hudFrame.drawerChild:SetWidth(GetHUDWidth() - 40)
+        for _, r in ipairs(hudFrame.drawerRows or {}) do
+            r:SetWidth(GetHUDWidth() - 42)
+        end
         hudFrame.drawer:SetShown(db.lootExpanded and true or false)
     end
 
@@ -139,7 +148,7 @@ function NS.CreateHUD()
     local db = NS.db or NS.DEFAULTS
 
     local f = CreateFrame("Frame", "ForeverGrindHUD", UIParent, "BackdropTemplate")
-    f:SetSize(HUD_WIDTH, STANDARD_BASE_HEIGHT)
+    f:SetSize(GetHUDWidth(), STANDARD_BASE_HEIGHT)
     f:SetPoint(db.point or "TOPRIGHT", UIParent, db.relPoint or "TOPRIGHT", db.x or -40, db.y or -210)
     f:SetFrameStrata("MEDIUM")
     f:SetClampedToScreen(true)
@@ -440,7 +449,7 @@ function NS.CreateHUD()
     drawerScroll:SetPoint("BOTTOMRIGHT", drawer, "BOTTOMRIGHT", -22, 2)
 
     local drawerChild = CreateFrame("Frame", nil, drawerScroll)
-    drawerChild:SetSize(HUD_WIDTH - 40, 100)
+    drawerChild:SetSize(GetHUDWidth() - 40, 100)
     drawerScroll:SetScrollChild(drawerChild)
     f.drawerChild = drawerChild
     f.drawerRows = {}
@@ -513,7 +522,7 @@ local function GetOrCreateDrawerRow(idx)
         return row
     end
     row = CreateFrame("Button", nil, hudFrame.drawerChild)
-    row:SetSize(HUD_WIDTH - 42, 20)
+    row:SetSize(GetHUDWidth() - 42, 20)
     row:SetPoint("TOPLEFT", hudFrame.drawerChild, "TOPLEFT", 0, -(idx - 1) * 21)
 
     local hl = row:CreateTexture(nil, "HIGHLIGHT")
@@ -601,7 +610,7 @@ function NS.UpdateHUD(flashXP)
     hudFrame.ttlText:SetText("预计 " .. NS.FormatShortTTL(m.ttlSeconds))
 
     -- XP bar
-    local barInnerW = math.max(1, (hudFrame.barBg:GetWidth() or (HUD_WIDTH - 20)) - 2)
+    local barInnerW = math.max(1, (hudFrame.barBg:GetWidth() or (GetHUDWidth() - 20)) - 2)
     local fillW = math.max(1, math.min(barInnerW, barInnerW * (m.xpPct / 100)))
     hudFrame.xpFill:SetWidth(fillW)
     if m.isRested then

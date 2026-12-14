@@ -7,48 +7,83 @@ local overlay = CreateFrame("Frame", "ForeverWandXOverlay", UIParent)
 overlay:EnableMouse(false)
 overlay:Hide()
 
--- Circular mask texture
-local mask = overlay:CreateMaskTexture()
-mask:SetAllPoints(overlay)
-mask:SetTexture(FALLBACK_CIRCLE_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+NS.colors = {
+    {"金色", 1, 0.85, 0.25}, {"绿色", 0.3, 1, 0.45}, {"蓝色", 0.25, 0.7, 1},
+    {"紫色", 0.8, 0.4, 1}, {"白色", 1, 1, 1},
+}
 
--- Solid dark circular backing so the underlying default SpecialActionIcon doesn't bleed through
-local bg = overlay:CreateTexture(nil, "BACKGROUND")
-bg:SetAllPoints(overlay)
-bg:SetColorTexture(0.05, 0.05, 0.06, 1)
-bg:AddMaskTexture(mask)
+function NS.CreateVisual(overlay)
+    -- Circular mask texture
+    local mask = overlay:CreateMaskTexture()
+    mask:SetAllPoints(overlay)
+    mask:SetTexture(FALLBACK_CIRCLE_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 
--- Wand Shoot icon
-local icon = overlay:CreateTexture(nil, "ARTWORK")
-icon:SetAllPoints(overlay)
-icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-icon:AddMaskTexture(mask)
+    -- Solid dark circular backing so the underlying default SpecialActionIcon doesn't bleed through
+    local bg = overlay:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(overlay)
+    bg:SetColorTexture(0.05, 0.05, 0.06, 1)
+    bg:AddMaskTexture(mask)
 
--- Active auto-shoot glow (pulsing inside the circular mask while wand auto-repeat is active)
-local glow = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
-glow:SetAllPoints(overlay)
-glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
-glow:SetBlendMode("ADD")
-glow:SetVertexColor(1.0, 0.85, 0.25, 0.9)
-glow:AddMaskTexture(mask)
-glow:Hide()
+    -- Wand Shoot icon
+    local icon = overlay:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints(overlay)
+    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:AddMaskTexture(mask)
 
-local pulseAnim = glow:CreateAnimationGroup()
-pulseAnim:SetLooping("BOUNCE")
-local fade = pulseAnim:CreateAnimation("Alpha")
-fade:SetFromAlpha(0.35)
-fade:SetToAlpha(0.95)
-fade:SetDuration(0.55)
-fade:SetSmoothing("IN_OUT")
+    -- Active auto-shoot glow (pulsing inside the circular mask while wand auto-repeat is active)
+    local glow = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+    glow:SetAllPoints(overlay)
+    glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+    glow:SetBlendMode("ADD")
+    glow:AddMaskTexture(mask)
+    glow:Hide()
 
--- Cooldown swipe (GCD feedback)
-local cooldown = CreateFrame("Cooldown", "ForeverWandXOverlayCooldown", overlay, "CooldownFrameTemplate")
-cooldown:SetAllPoints(overlay)
-cooldown:SetDrawEdge(false)
-cooldown:SetHideCountdownNumbers(true)
-if cooldown.SetSwipeTexture then
-    cooldown:SetSwipeTexture(FALLBACK_CIRCLE_MASK)
+    local pulseAnim = glow:CreateAnimationGroup()
+    pulseAnim:SetLooping("BOUNCE")
+    local fade = pulseAnim:CreateAnimation("Alpha")
+    fade:SetFromAlpha(0.35)
+    fade:SetToAlpha(0.95)
+    fade:SetSmoothing("IN_OUT")
+
+    -- Cooldown swipe (GCD feedback)
+    local cooldown = CreateFrame("Cooldown", nil, overlay, "CooldownFrameTemplate")
+    cooldown:SetAllPoints(overlay)
+    cooldown:SetDrawEdge(false)
+    cooldown:SetHideCountdownNumbers(true)
+    if cooldown.SetSwipeTexture then
+        cooldown:SetSwipeTexture(FALLBACK_CIRCLE_MASK)
+    end
+
+    local visual = { mask = mask, cooldown = cooldown }
+    function visual:SetOutOfRange(outside)
+        local tint = outside and 0.15 or 1
+        icon:SetVertexColor(1, tint, tint)
+    end
+    function visual:SetGlow(active)
+        local mode = NS.db and NS.db.glowMode or 3
+        local animate = active and mode == 1
+        if animate and not pulseAnim:IsPlaying() then pulseAnim:Play() end
+        if not animate and pulseAnim:IsPlaying() then pulseAnim:Stop() end
+        glow:SetShown(active and mode ~= 3)
+    end
+    function visual:Apply()
+        local db = NS.db
+        local color = NS.colors[db.glowColor] or NS.colors[1]
+        overlay:SetAlpha(db.opacity / 100)
+        bg:SetShown(db.backdrop)
+        icon:SetTexture(NS.GetShootSpellTexture())
+        pulseAnim:Stop()
+        glow:SetVertexColor(color[2], color[3], color[4], db.glowStrength / 100)
+        fade:SetDuration(db.pulseTime / 100)
+        cooldown:SetDrawSwipe(db.swipe)
+        cooldown:SetDrawEdge(db.edge)
+        cooldown:SetHideCountdownNumbers(not db.numbers)
+    end
+    return visual
 end
+
+local visual = NS.CreateVisual(overlay)
+local mask, cooldown = visual.mask, visual.cooldown
 
 -- State tracking
 local hookedButton = nil
@@ -76,7 +111,7 @@ local function SyncMaskFromTarget(targetBtn)
     local nativeMask = targetBtn and targetBtn.CircleMask
     if nativeMask then
         mask:ClearAllPoints()
-        mask:SetAllPoints(nativeMask)
+        mask:SetAllPoints(overlay)
         local atlas = nativeMask.GetAtlas and nativeMask:GetAtlas()
         if atlas and atlas ~= "" then
             mask:SetAtlas(atlas, false)
@@ -118,11 +153,17 @@ function NS.TryAnchorOverlay()
         return false
     end
 
+    local anchor = targetBtn.CircleMask or targetBtn
+    local db = NS.db
     overlay:ClearAllPoints()
-    if targetBtn.CircleMask then
-        overlay:SetAllPoints(targetBtn.CircleMask)
+    -- Keep native dimensions live even when Blizzard rescales the bar.
+    if db.scale == 100 then
+        overlay:SetPoint("TOPLEFT", anchor, "TOPLEFT", db.offsetX, db.offsetY)
+        overlay:SetPoint("BOTTOMRIGHT", anchor, "BOTTOMRIGHT", db.offsetX, db.offsetY)
     else
-        overlay:SetAllPoints(targetBtn)
+        local scale = db.scale / 100 * targetBtn:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        overlay:SetPoint("CENTER", anchor, "CENTER", db.offsetX, db.offsetY)
+        overlay:SetSize(anchor:GetWidth() * scale, anchor:GetHeight() * scale)
     end
 
     SyncMaskFromTarget(targetBtn)
@@ -131,7 +172,11 @@ function NS.TryAnchorOverlay()
     -- Hook visibility once per frame instance (safe, non-tainting)
     if hookedButton ~= targetBtn then
         hookedButton = targetBtn
+        targetBtn:HookScript("OnSizeChanged", function()
+            if NS.db.scale ~= 100 then NS.TryAnchorOverlay() end
+        end)
         targetBtn:HookScript("OnShow", function()
+            NS.TryAnchorOverlay()
             NS.UpdateOverlay()
         end)
         targetBtn:HookScript("OnHide", function()
@@ -142,22 +187,63 @@ function NS.TryAnchorOverlay()
     return true
 end
 
+local outOfRange = false
+
 function NS.UpdateOverlayGlow()
-    if (NS.isAutoShooting or previewActive) and overlay:IsShown() then
-        glow:Show()
-        if not pulseAnim:IsPlaying() then
-            pulseAnim:Play()
-        end
-    else
-        if pulseAnim:IsPlaying() then
-            pulseAnim:Stop()
-        end
-        glow:Hide()
+    visual:SetGlow(not outOfRange and (NS.isAutoShooting or previewActive) and overlay:IsShown())
+end
+
+local function CheckRange(check, spell)
+    local ok, result = pcall(check, spell, "target")
+    if not ok or (issecretvalue and issecretvalue(result)) then return nil end
+    if result == false or result == 0 then return false end
+    if result == true or result == 1 then return true end
+end
+
+local function ShootInRange()
+    if C_Spell and C_Spell.IsSpellInRange then
+        local result = CheckRange(C_Spell.IsSpellInRange, NS.SHOOT_SPELL_ID)
+        if result ~= nil then return result end
     end
+    if IsSpellInRange then
+        local name = NS.GetShootSpellName()
+        if name then return CheckRange(IsSpellInRange, name) end
+    end
+end
+
+local function RefreshRange()
+    -- An unavailable range result must not turn the icon red.
+    local outside = not previewActive and NS.db.rangeWarning and ShootInRange() == false
+    if outside ~= outOfRange then
+        outOfRange = outside
+        visual:SetOutOfRange(outside)
+        NS.UpdateOverlayGlow()
+    end
+end
+
+-- Movement alone need not generate a target event. Hidden frames skip OnUpdate.
+local elapsed = 0
+overlay:SetScript("OnUpdate", function(_, dt)
+    if previewActive or not NS.db.rangeWarning then return end
+    elapsed = elapsed + dt
+    if elapsed >= 0.15 then
+        elapsed = 0
+        RefreshRange()
+    end
+end)
+
+function NS.ApplyAppearance()
+    visual:Apply()
+    NS.TryAnchorOverlay()
+    NS.UpdateOverlay()
 end
 
 function NS.UpdateOverlayCooldown()
     if not overlay:IsShown() then
+        return
+    end
+    if not (NS.db.swipe or NS.db.numbers or NS.db.edge) then
+        cooldown:Clear()
         return
     end
     local ok = pcall(function()
@@ -194,8 +280,15 @@ function NS.UpdateOverlayCooldown()
     end
 end
 
+function NS.IsShootActionActive()
+    local page = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
+    return NS.isActive and NS.stateHandler:GetAttribute("state-shoot") == "on"
+        and page and page.actionBars and page:GetActiveBar() == page.actionBars.topBar
+        and NS.HasAttackableTarget() and not IsSpecialActionBarActive()
+end
+
 function NS.UpdateOverlay()
-    if not NS.db or not NS.db.showOverlay then
+    if not NS.db or (not NS.db.showOverlay and not previewActive) then
         overlay:Hide()
         NS.UpdateOverlayGlow()
         return
@@ -214,18 +307,10 @@ function NS.UpdateOverlay()
         SyncLayeringFromTarget(targetBtn)
     end
 
-    local page = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
-    local shouldShow = false
-    if previewActive then
-        shouldShow = targetBtn:IsVisible() and true or false
-    elseif NS.isActive and NS.stateHandler:GetAttribute("state-shoot") == "on"
-        and page and page.actionBars and page:GetActiveBar() == page.actionBars.topBar
-        and NS.HasAttackableTarget() and not IsSpecialActionBarActive() then
-        shouldShow = targetBtn:IsVisible() and true or false
-    end
+    local shouldShow = (previewActive or NS.IsShootActionActive()) and targetBtn:IsVisible()
 
     if shouldShow then
-        icon:SetTexture(NS.GetShootSpellTexture())
+        RefreshRange()
         overlay:Show()
         NS.UpdateOverlayGlow()
         NS.UpdateOverlayCooldown()
@@ -236,7 +321,19 @@ function NS.UpdateOverlay()
     end
 end
 
+function NS.StopPreview()
+    if not previewActive then return end
+    previewActive = false
+    if previewTimer then previewTimer:Cancel() end
+    previewTimer = nil
+    NS.UpdateOverlay()
+end
+
 function NS.PreviewOverlay(seconds)
+    if InCombatLockdown() then
+        NS.Print("请脱战后预览原生动作条。")
+        return
+    end
     seconds = seconds or 5
     local targetBtn = _G[NS.TARGET_BUTTON_NAME]
     if not targetBtn or not targetBtn:IsVisible() then
@@ -249,14 +346,6 @@ function NS.PreviewOverlay(seconds)
     NS.UpdateOverlay()
     NS.Print("正在预览“射击”图标覆盖效果（" .. tostring(seconds) .. " 秒后自动恢复）。")
 
-    if previewTimer and previewTimer.Cancel then
-        previewTimer:Cancel()
-    end
-    if C_Timer and C_Timer.NewTimer then
-        previewTimer = C_Timer.NewTimer(seconds, function()
-            previewActive = false
-            previewTimer = nil
-            NS.UpdateOverlay()
-        end)
-    end
+    if previewTimer then previewTimer:Cancel() end
+    previewTimer = C_Timer.NewTimer(seconds, NS.StopPreview)
 end

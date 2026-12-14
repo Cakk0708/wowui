@@ -3,7 +3,7 @@
 ## Notes: Mob grinding & leveling tracker: XP-to-level mob estimate, session timer/XP/kills, loot & vendor value summary, and optional quest tracker hiding for WoW: Forever.
 ## Notes-zhCN: 野外纯刷怪升级统计助手：实时估算升级所需怪数、记录本次刷怪时长/经验/击杀、汇总拾取金币与掉落物品（含卖店估值），支持与系统任务追踪栏互斥隐藏。
 ## Author: ForeverGrind
-## Version: 1.0.0
+## Version: 1.1.1
 ## SavedVariablesPerCharacter: ForeverGrindDB
 ## OptionalDeps: Auctionator
 

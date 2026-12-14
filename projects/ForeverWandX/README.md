@@ -1,6 +1,67 @@
-# ForeverWandX
+# 射击助手（ForeverWandX）v1.1.1
 
-适用于 **《魔兽世界：无限》（World of Warcraft: Forever，Interface `16001`）** 暴雪原生手柄模式的轻量级 UI 插件。
+在《魔兽世界：无限》的原生手柄动作条上查看魔杖射击状态。适用于已装备魔杖、学会“射击”（技能 ID `5019`）的法师、术士和牧师。
+
+| 动作条提示 | 含义与操作 |
+| --- | --- |
+| X 键显示“射击”图标 | 已选中存活的可攻击目标。单按 X 开始射击，战斗前也可以使用。 |
+| 图标变红 | 目标超出魔杖射程。靠近后恢复原色，连射高亮也会恢复。无法判断射程时保留原色。 |
+| 图标上出现冷却遮罩 | 查看技能冷却进度。 |
+| 图标脉冲高亮 | 正在自动连射。再按一次 X 停止。 |
+| 目标死亡、切换至友方或取消目标 | 恢复 X 键原有功能，可继续拾取或对话。 |
+
+选中目标不会自动开火。助手仅在默认动作栏使用单独的 X 键（`PAD3`），保留 `LT+X`、`RT+X` 等组合键和载具等特殊动作栏的原有操作。
+
+## 安装方式
+
+将 `ForeverWandX` 文件夹复制（或软链接）到魔兽世界无限服客户端插件目录：
+
+```text
+<WoW安装目录>/_forever_/Interface/AddOns/ForeverWandX
+```
+
+确保目录内直接包含 `ForeverWandX.toc`、`Core.lua`、`Overlay.lua`、`Sound.lua`、`Options.lua` 和 `Minimap.lua`。升级后重新进入游戏。
+
+## 配置与小地图按钮
+
+输入 `/fwx` 或左键点击小地图上的射击图标打开设置。右键预览原生动作条 5 秒，Shift + 右键切换助手，左键拖动调整位置。隐藏按钮后输入 `/fwx minimap` 恢复。弹窗可拖动，按 Esc 关闭。设置按角色自动保存，恢复全部默认需要确认。
+
+- **基础设置**可关闭脱战射击，让 X 键在非战斗时保留原功能。战斗中修改助手总开关或脱战射击时，按键绑定将在脱战后更新。
+- **图标外观**可调整大小、透明度、横纵偏移和深色背景。模拟预览无需装备魔杖。原生动作条预览仅在脱战且 X 键可见时可用，不会触发射击。
+- **连射与冷却**默认开启“超出射程时图标变红”，仅改变显示，保留 X 键操作。提供呼吸、常亮、关闭三种模式和五种预设颜色。可调节强度、呼吸时长、冷却遮罩、数字和边缘。冷却信息不代表下一发魔杖的时间。
+- **射击音效**默认保留发射声。取消勾选“魔杖射击音效”即可静音，再次勾选恢复。开始和停止连射的提示音彼此独立，默认关闭。
+
+静音使用 `MuteSoundFile` 和 `UnmuteSoundFile` 管理 [WoW 文件清单](https://github.com/wowdev/wow-listfile) 中的 8 个 `shootwandlaunch*.ogg` 文件。助手开启期间持续生效，其他玩家使用相同文件时也会静音。命中声和全局音量不变。关闭助手或退出角色时解除本插件设置的静音，避免让多个插件同时管理这些文件。客户端不支持相关接口时会禁用该开关。
+
+## 斜杠命令
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `/fwx` 或 `/fwx config` | 打开或关闭设置 |
+| `/fwx sound` | 切换魔杖发射声 |
+| `/fwx minimap` | 显示或隐藏小地图按钮 |
+| `/fwx reset` | 确认后恢复当前角色全部默认设置 |
+| `/fwx help` | 查看命令 |
+| `/fwx status` | 先查看射击状态和操作提示，再查看详细诊断（职业、手柄、魔杖、驱动器状态、原生 X 按钮检测） |
+| `/fwx toggle` | 开启 / 关闭插件功能 |
+| `/fwx icon` | 开启 / 关闭原生 X 键的“射击”图标覆盖 |
+| `/fwx preview` | 脱战状态下预览 5 秒圆形“射击”图标及高亮效果（用于检查与 `X` 角标的贴合度） |
+| `/fwx debug` | 开启 / 关闭聊天框调试日志 |
+
+## 进游戏验证步骤
+
+1. 登录法/术/牧角色并装备魔杖，开启暴雪原生手柄模式。
+2. 输入 `/fwx status` 确认助手提示选择目标，并找到原生 X 键按钮。
+3. 脱战时输入 `/fwx preview`，确认圆形“射击”图标完整盖住原底图且右上角 `X` 角标清晰浮在上方。
+4. 选中一只野怪测试：
+   - 脱战选中野怪瞬间，X 键图标自动切换为“射击”，直接按 X 即可魔杖射击开怪（图标高亮闪烁），再按一次 X 关闭射击；
+   - 野怪死亡或取消目标后，图标立即恢复原样，按 X 键可直接拾取尸体或与 NPC 对话。
+
+
+5. 取消勾选魔杖射击音效，连射时检查发射声、命中声和环境音。输入 `/reload` 检查静音与小地图位置，重新勾选后确认发射声恢复。
+6. 关闭脱战射击，检查非战斗时 X 键、战斗中 X 键及 LT/RT 组合键。战斗中切换总开关，确认脱战后更新绑定。
+
+7. 选中同一个远处敌人，走进射程再退出，确认图标从红色恢复原色再变红。关闭射程提醒后应立即恢复原色。
 
 ## CurseForge 发布信息
 
@@ -12,107 +73,81 @@
 
 ### Summary
 
-- **English（推荐）**：
-  > Dynamically binds Xbox X (PAD3) to Wand Shoot for Mage, Warlock & Priest in WoW: Forever native GamePad mode when targeting living enemies, with a seamless native UI icon overlay.
-- **中文**：
-  > 适用于《魔兽世界：无限》暴雪原生手柄模式：法师、术士、牧师选中存活的可攻击目标时，自动将 Xbox X 键（PAD3）切换为魔杖“射击”并无缝融合原生圆形图标；无目标、目标死亡或选中友方时自动还原默认交互键。
-- **双语精简版**：
-  > Binds Xbox X (PAD3) to Wand Shoot on living enemies for Mage/Warlock/Priest in WoW: Forever native GamePad mode, restoring interact otherwise. | 无限服原生手柄法/术/牧 X 键智能魔杖射击插件
+- **English（推荐）** — Press X to start or stop wand shooting in WoW: Forever. See range warnings and cooldowns on the native GamePad bar, and mute wand launch sounds.
+- **中文** — 《魔兽世界：无限》原生手柄魔杖助手。单按 X 开始或停止连射，超出射程时图标变红。支持冷却显示、连射高亮和魔杖发射声静音。
+- **双语精简版** — WoW: Forever GamePad wand shooting with X, range alerts and optional mute | 无限服手柄魔杖助手，X 键连射、射程提醒、发射声静音。
 
 ### Description（可直接复制粘贴）
 
 ````markdown
-# ForeverWandX
+# ForeverWandX — Wand Shooting Assistant
 
-A lightweight, zero-taint UI addon for **World of Warcraft: Forever** (`Interface 16001`) designed specifically for **Blizzard's native GamePad mode**.
+**Press X once to start shooting and again to stop.** ForeverWandX puts Shoot on the native GamePad bar in **WoW: Forever** so you can see when a target is out of range and whether your wand is firing.
 
-When playing a **Mage**, **Warlock**, or **Priest** with a wand equipped, targeting a living attackable enemy automatically switches your **Xbox `X` button (`PAD3`)** to **Wand Shoot** — and seamlessly restores the default Interact / Loot button the moment your target dies, turns friendly, or is cleared.
+## Getting started
 
----
+Play a **Mage, Warlock or Priest**, equip a wand, learn **Shoot** and enable Blizzard’s native GamePad mode.
 
-## Features
+Select a living enemy you can attack. Shoot appears on X on the default bar. Selecting a target never fires a shot. When the target dies, becomes friendly or is cleared, X returns to its usual action for looting or interacting. **LT+X, RT+X and vehicle controls** keep their original actions.
 
-- **Class-Specific**: Automatically activates only for **Mage**, **Warlock**, and **Priest** when native GamePad mode is enabled, a wand is equipped, and **Shoot** (Spell ID `5019`) is learned.
-- **Smart Context-Aware `X` Button (`PAD3`)**:
-  - Powered by Blizzard's restricted secure environment (`SecureHandlerStateTemplate` + `RegisterStateDriver`) using `[harm,nodead,nooverridebar,novehicleui,nopossessbar]`.
-  - **Targeting a living enemy (in or out of combat)**: Press `X` (`PAD3`) to start Wand Shoot; press `X` again to stop. Modifier combos like `LT+X` and `RT+X` remain completely untouched.
-  - **No target, dead target (lootable corpse), or friendly NPC**: Automatically clears the override so `X` works as Blizzard's default Interact / Loot / Talk button.
-- **Seamless Native GamePad UI Overlay**:
-  - Anchors directly to the native GamePad `X` action button and reuses Blizzard's `.CircleMask`, cleanly layered beneath the `X` keybind badge.
-  - Displays the circular **Shoot** icon when targeting a valid enemy with a pulse highlight while auto-shooting, then hides automatically when returning to default interact mode.
-- **Combat-Safe & Zero Taint**: All protected changes are deferred outside combat lockdown.
+By default, you can open a fight with X. To keep X available for interaction outside combat, turn off out-of-combat shooting in settings. Binding changes made in combat take effect after combat ends.
 
----
+## Reading the X button
 
-## Slash Commands
+- **Red icon** — The target is out of range. The icon returns to its usual color when you move back into range. If the game cannot determine range, the icon stays its usual color.
+- **Pulsing highlight** — Auto-repeat is active. The red range warning takes priority over the glow.
+- **Cooldown swipe** — Shows the spell cooldown. It does not predict the next wand shot.
 
-| Command | Description |
-| :--- | :--- |
-| `/fwx` or `/fwx status` | Print full diagnostic status (class, GamePad, wand, state driver, native button detection) |
-| `/fwx toggle` | Enable or disable the addon |
-| `/fwx icon` | Toggle the circular Shoot icon overlay on the native `X` button |
-| `/fwx preview` | Preview the Shoot icon and highlight for 5 seconds out of combat |
-| `/fwx debug` | Toggle debug chat logging |
+## Customize your controls and feedback
+
+Type `/fwx` or left-click the **minimap button**. Settings are saved per character.
+
+- Preview icon size, opacity and position. Choose a pulsing or steady glow, change its color and intensity, or turn it off.
+- Toggle the range warning, cooldown swipe, numbers and edge independently.
+- **Prefer quieter fights?** Wand launch sounds are on by default. Use `/fwx sound` to mute or restore them. This also affects other players using the same sound files. Impact sounds and overall volume stay unchanged. Optional start and stop cues are separate.
+- Right-click the minimap button for a five-second preview out of combat. Shift + right-click toggles the assistant. Drag to reposition the button.
 
 ---
 
-## Requirements
+# ForeverWandX 射击助手
 
-- **World of Warcraft: Forever** (`Interface 16001`)
-- Blizzard **native GamePad mode** enabled
-- **Mage**, **Warlock**, or **Priest** with a **Wand** equipped
+**单按 X 开始魔杖连射，再按一次停止。** 在《魔兽世界：无限》的原生手柄动作条上，看一眼 X 键就能看到射程提醒、技能冷却和连射状态。
 
----
+## 开始使用
 
-## 中文简介
+适用于**法师、术士和牧师**。装备魔杖、学会“射击”并开启暴雪原生手柄模式后，选中存活且可攻击的敌人，默认动作栏的 X 键就会显示“射击”。
 
-适用于 **《魔兽世界：无限》（Interface `16001`）** 暴雪原生手柄模式的轻量级插件：
+选中目标不会自动开火。目标死亡、变为友方或取消选中后，X 键恢复原有功能，可以直接拾取或对话。**LT+X、RT+X 和载具操作**保持不变。
 
-- **适用职业**：法师、术士、牧师（开启原生手柄模式且装备魔杖时自动生效）。
-- **智能切换 Xbox `X` 键（`PAD3`）**：选中存活的可攻击目标（脱战开怪与战斗中均适用）时，单按 `X` 键自动释放/关闭魔杖 **“射击”**，不影响 `LT+X`、`RT+X` 等组合键；无目标、目标死亡（可拾取）或选中友方 NPC 时，自动无损还原为默认交互/拾取/对话按键。
-- **原生圆形图标无缝融合**：选中可攻击目标时在原生手柄 `X` 键上显示圆形“射击”图标并附带自动射击脉冲高亮，`X` 角标清晰浮在上方；切离目标后自动还原。
-- **常用命令**：`/fwx`（查看状态）、`/fwx toggle`（开关插件）、`/fwx icon`（开关图标覆盖）、`/fwx preview`（脱战预览 5 秒）。
+默认可以按 X 开怪。如果想在脱战时保留 X 键交互，打开“基础设置”，取消勾选“允许脱战射击”。战斗中修改按键相关设置会在脱战后生效。
+
+## 看懂 X 键提示
+
+- **图标变红**表示目标超出射程。靠近后图标恢复原色。游戏无法判断射程时，图标也会保持原色。
+- **呼吸高亮**表示正在连射。超出射程时，红色提醒会暂时取代高亮。
+- **冷却遮罩**显示技能冷却进度，无法据此判断下一发魔杖的射击时间。
+
+## 个性化设置
+
+输入 `/fwx` 或左键点击**小地图按钮**打开设置。每个角色的设置都会单独保存。
+
+- 实时预览图标大小、透明度和位置。连射高亮可选呼吸、常亮或关闭，也可调整颜色和强度。
+- 射程提醒、冷却遮罩、冷却数字和边缘均可独立开关。
+- **想安静地练级？** 魔杖发射声默认开启，输入 `/fwx sound` 即可静音或恢复。静音也会影响使用相同音效的其他玩家，命中声和全局音量保持不变。开始和停止连射的提示音可单独开启。
+- 右键点击小地图按钮可在脱战时预览 5 秒，Shift + 右键切换助手，左键拖动调整位置。
+
+## Commands / 常用命令
+
+| Command | English | 中文 |
+| --- | --- | --- |
+| `/fwx` / `/fwx config` | Open or close settings | 打开或关闭设置 |
+| `/fwx sound` | Toggle wand launch sounds | 切换魔杖发射声 |
+| `/fwx preview` | Preview on the action bar for 5 seconds out of combat | 脱战时在动作条预览 5 秒 |
+| `/fwx minimap` | Show or hide the minimap button | 显示或隐藏小地图按钮 |
+| `/fwx status` | Check requirements and binding status | 检查使用条件和按键绑定 |
+| `/fwx toggle` | Enable or disable the assistant | 开启或关闭助手 |
+| `/fwx icon` | Toggle the Shoot icon | 显示或隐藏射击图标 |
+| `/fwx reset` | Reset this character’s settings after confirmation | 确认后恢复当前角色的默认设置 |
+| `/fwx debug` | Toggle debug logging | 切换调试日志 |
+| `/fwx help` | List commands | 查看全部命令 |
 ````
-
----
-
-## 功能特性
-
-- **职业限定**：仅对 **法师（Mage）**、**术士（Warlock）**、**牧师（Priest）** 生效。
-- **选中可攻击目标时接管 Xbox X 键（`PAD3`）**：
-  - 使用暴雪受限安全环境（`SecureHandlerStateTemplate` + `RegisterStateDriver`）响应 `[harm,nodead,nooverridebar,novehicleui,nopossessbar]`。
-  - **选中存活的可攻击目标（红名/黄名怪，脱战开怪与战斗中均适用）**：单独按下 Xbox `X` 键（`PAD3`）自动切换为魔杖技能 **“射击”（Spell ID `5019`）**，再次按下关闭射击；不影响 `LT+X` / `RT+X` 等组合技能。
-  - **无目标、目标死亡（尸体可拾取）或选中友方 NPC 时**：自动清空覆盖绑定，无损还原为暴雪原生默认 `X` 键（交互 / 拾取 / 对话 / 制造）。
-- **原生 UI 圆形图标无缝融合**：
-  - 锚定至原生手柄按钮 `GamepadMainActionBarFramePageUnitTopCenteredAnchorTopBarActionButton5`，层级精准夹在原生底图（`<6>`）与 `X` 键位角标容器（`<500>`）之间，复用 `.CircleMask` 圆形遮罩。
-  - 选中可攻击目标时自动显示圆形“射击”图标，开启自动射击时触发脉冲高亮提示，目标死亡或切离时自动隐藏还原原生图标。
-- **智能安全检查**：仅在开启原生手柄模式且远程栏已装备魔杖并学会“射击”时激活；所有受保护改动均在脱战执行，零 Taint。
-
-## 安装方式
-
-将 `ForeverWandX` 文件夹复制（或软链接）到魔兽世界无限服客户端插件目录：
-
-```text
-<WoW安装目录>/_forever_/Interface/AddOns/ForeverWandX
-```
-
-确保目录内直接包含 `ForeverWandX.toc`、`Core.lua`、`Overlay.lua`。
-
-## 斜杠命令
-
-| 命令 | 说明 |
-| :--- | :--- |
-| `/fwx` 或 `/fwx status` | 查看完整状态诊断（职业、手柄、魔杖、驱动器状态、原生 X 按钮检测） |
-| `/fwx toggle` | 开启 / 关闭插件功能 |
-| `/fwx icon` | 开启 / 关闭原生 X 键的“射击”图标覆盖 |
-| `/fwx preview` | 脱战状态下预览 5 秒圆形“射击”图标及高亮效果（用于检查与 `X` 角标的贴合度） |
-| `/fwx debug` | 开启 / 关闭聊天框调试日志 |
-
-## 进游戏验证步骤
-
-1. 登录法/术/牧角色并装备魔杖，开启暴雪原生手柄模式。
-2. 输入 `/fwx` 确认各项状态均为“就绪”且已找到原生 X 键按钮。
-3. 脱战时输入 `/fwx preview`，确认圆形“射击”图标完整盖住原底图且右上角 `X` 角标清晰浮在上方。
-4. 选中一只野怪测试：
-   - 脱战选中野怪瞬间，X 键图标自动切换为“射击”，直接按 X 即可魔杖射击开怪（图标高亮闪烁），再按一次 X 关闭射击；
-   - 野怪死亡或取消目标后，图标立即恢复原样，按 X 键可直接拾取尸体或与 NPC 对话。

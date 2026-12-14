@@ -108,7 +108,7 @@ local function CreateConfigWindow()
     end
 
     local f = CreateFrame("Frame", "ForeverGrindConfigFrame", UIParent, "BackdropTemplate")
-    f:SetSize(700, 492)
+    f:SetSize(700, 538)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -231,12 +231,19 @@ local function CreateConfigWindow()
     end)
     f.sliderQuality:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -364)
 
+    f.sliderWidth = CreateSlider(f, "HUD 宽度", 220, 600, 10, 315, function(v)
+        return tostring(v)
+    end, function(v)
+        NS.SetOption("width", v)
+    end)
+    f.sliderWidth:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -410)
+
     ----------------------------------------------------------------------------
     -- Quick Action Button Row (4 x 158px)
     ----------------------------------------------------------------------------
     local btnMini = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     btnMini:SetSize(158, 24)
-    btnMini:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -414)
+    btnMini:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -460)
     btnMini:SetText("切换迷你 / 标准模式")
     btnMini:SetScript("OnClick", function()
         NS.SetOption("miniMode", not NS.db.miniMode)
@@ -341,6 +348,7 @@ function NS.RefreshConfigWindow(statusOverride)
     configFrame.modeLast:SetChecked(mode == "last")
 
     configFrame.sliderScale:SetValueSilent(math.floor((db.scale or 1.0) * 100 + 0.5))
+    configFrame.sliderWidth:SetValueSilent(db.width or 343)
     configFrame.sliderAlpha:SetValueSilent(math.floor((db.bgAlpha or 0.85) * 100 + 0.5))
     configFrame.sliderIdle:SetValueSilent(db.autoPauseMinutes or 3)
     configFrame.sliderQuality:SetValueSilent(db.minLootQuality or 0)

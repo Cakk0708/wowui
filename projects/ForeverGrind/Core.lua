@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.0.0"
+NS.VERSION = "1.1.1"
 
 NS.DEFAULTS = {
     enabled = true,
@@ -21,6 +21,7 @@ NS.DEFAULTS = {
     recentWindow = 10,
     minLootQuality = 0, -- 0=Poor, 1=Common, 2=Uncommon, 3=Rare
     scale = 1.0,
+    width = 343, -- HUD 宽度（可自定义 220-600）
     bgAlpha = 0.85,
     point = "TOPRIGHT",
     relPoint = "TOPRIGHT",
@@ -212,7 +213,7 @@ local function CompileGlobalPattern(fmt)
 
     -- Restore capture groups
     for i = 1, idx do
-        local capture = (tokens[i].kind == "d") and "(%d+)" or "(.+)"
+        local capture = (tokens[i].kind == "d") and "(%%d+)" or "(.+)" -- 替换串中 %% 才表示字面 %
         escaped = escaped:gsub("\001TOK" .. i .. "\002", capture, 1)
     end
 

@@ -1,10 +1,13 @@
 ## Interface: 16001
-## Title: ForeverWandX
-## Notes: In WoW: Forever native GamePad mode, binds Xbox X (PAD3) to Wand Shoot when targeting a living attackable enemy for Mage, Warlock, and Priest, restoring default otherwise.
-## Notes-zhCN: 在无限服暴雪原生手柄模式下，为法师、术士、牧师在选中存活的可攻击目标时将 Xbox X 键(PAD3)切换为魔杖“射击”，否则自动还原为默认按键。
+## Title: ForeverWandX - 射击助手
+## Notes: Wand shooting assistant for Mages, Warlocks and Priests in native GamePad mode. Track Shoot cooldown and auto-repeat, and press X to start or stop shooting.
+## Notes-zhCN: 法师、术士、牧师的魔杖射击助手。在原生手柄动作条上查看射击冷却和连射状态，单按 X 开始或停止射击。
 ## Author: ForeverWandX
-## Version: 0.1.0
+## Version: 1.1.1
 ## SavedVariablesPerCharacter: ForeverWandXDB
 
 Core.lua
 Overlay.lua
+Sound.lua
+Options.lua
+Minimap.lua
