@@ -4,6 +4,7 @@ local configFrame = nil
 local controls = {}
 local rowFrames = {}
 local activeList = "general"
+local pendingBuffTrigger = "missing"
 local tabs = {}
 local function CurrentLayout()
     return activeList == "selfBuff" and NS.db.buffBar or NS.db
@@ -133,6 +134,13 @@ local function GetOrCreateRow(scrollChild, index)
     delBtn:Hide()
     row.delBtn = delBtn
 
+    local triggerBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    triggerBtn:SetSize(64, 20)
+    triggerBtn:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
+    triggerBtn:SetText("缺少时")
+    triggerBtn:Hide()
+    row.triggerBtn = triggerBtn
+
     local statusText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
     statusText:SetJustifyH("RIGHT")
@@ -233,7 +241,7 @@ local function BuildSelfBuffDisplayItems()
     end
 
     for _, raw in ipairs((NS.db and NS.db.selfBuffList) or {}) do
-        local key = tostring(raw):match("^%s*(.-)%s*$")
+        local key, trigger = NS.ExtractBuffSpec(raw)
         if key ~= "" then
             local entry = trackedByKey[key]
             local spellID = tonumber(key)
@@ -245,6 +253,7 @@ local function BuildSelfBuffDisplayItems()
             table.insert(items, {
                 kind = "selfBuff",
                 rawKey = key,
+                trigger = trigger,
                 name = name,
                 icon = icon,
                 entry = entry,
@@ -293,12 +302,24 @@ function NS.RefreshConfigWindow(statusOverride)
     controls.sizeSlider:SetValueSilent(layout.iconSize)
     controls.spacingSlider:SetValueSilent(layout.iconSpacing)
     controls.lockBtn:SetText(layout.locked and "解锁本栏" or "锁定本栏")
-    controls.listTitle:SetText(buff and "|cff44ddff自身增益 · 直接检测玩家光环|r"
+    controls.listTitle:SetText(buff and "|cff44ddff自身增益 · 支持缺少时（青色）与存在时（翠绿色）提醒|r"
         or (NS.db.mode == "auto" and "目标减益 · 自动追踪模式" or "目标减益 · 手动列表"))
-    controls.addBtn:SetText(activeList == "selfBuff" and "添加增益提醒" or "添加并同步")
-    controls.addPlaceholder:SetText(activeList == "selfBuff"
-        and "输入自身增益名称或 SpellID（例如：魔甲术）"
+    controls.addBtn:SetText(buff and "添加增益提醒" or "添加并同步")
+    controls.addPlaceholder:SetText(buff
+        and "输入自身增益名称或 SpellID（例如：魔甲术、暗影冥思）"
         or "输入技能名称或 SpellID（例如：腐蚀术）")
+    if buff then
+        controls.addBox:SetWidth(332)
+        controls.addTriggerBtn:Show()
+        controls.addTriggerBtn:SetText(pendingBuffTrigger == "present" and "|cff44ee66存在时|r" or "|cff44ddff缺少时|r")
+        controls.addBtn:ClearAllPoints()
+        controls.addBtn:SetPoint("LEFT", controls.addTriggerBtn, "RIGHT", 8, 0)
+    else
+        controls.addBox:SetWidth(416)
+        controls.addTriggerBtn:Hide()
+        controls.addBtn:ClearAllPoints()
+        controls.addBtn:SetPoint("LEFT", controls.addBox, "RIGHT", 10, 0)
+    end
 
     -- Populate scrollable spell rows
     local scrollChild = controls.scrollChild
@@ -322,6 +343,8 @@ function NS.RefreshConfigWindow(statusOverride)
         if item.kind == "catalog" then
             local e = item.entry
             row.checkbox:Show()
+            row.triggerBtn:Hide()
+            row.nameText:SetWidth(310)
             row.icon:SetTexture(e.icon or 134400)
             local nameSuffix = (e.selfAura == true) and " |cff88aacc(自身增益)|r" or ""
             row.nameText:SetText(e.name .. nameSuffix)
@@ -384,13 +407,29 @@ function NS.RefreshConfigWindow(statusOverride)
             end)
         elseif item.kind == "selfBuff" then
             row.checkbox:Hide()
+            row.nameText:SetWidth(230)
             row.icon:SetTexture(item.icon or 134400)
-            row.nameText:SetText(item.name .. " |cff88aacc(自身增益)|r")
+            local isPresent = (item.trigger == "present")
+            local badge = isPresent and " |cff44ee66(存在时)|r" or " |cff44ddff(缺少时)|r"
+            row.nameText:SetText(item.name .. badge)
             row.delBtn:Show()
+            row.triggerBtn:Show()
+            row.triggerBtn:SetText(isPresent and "|cff44ee66存在时|r" or "|cff44ddff缺少时|r")
+            row.triggerBtn:SetScript("OnClick", function()
+                local ok, nextTrigger = NS.ToggleSelfBuffTrigger(item.rawKey)
+                if ok then
+                    local modeText = (nextTrigger == "present") and "存在时提醒" or "缺少时提醒"
+                    NS.RefreshConfigWindow("已将「" .. item.name .. "」切换为" .. modeText)
+                end
+            end)
             row.statusText:ClearAllPoints()
-            row.statusText:SetPoint("RIGHT", row.delBtn, "LEFT", -6, 0)
+            row.statusText:SetPoint("RIGHT", row.triggerBtn, "LEFT", -8, 0)
             if item.icon == 134400 then
-                row.icon:SetColorTexture(0.03, 0.16, 0.22, 1)
+                if isPresent then
+                    row.icon:SetColorTexture(0.03, 0.20, 0.10, 1)
+                else
+                    row.icon:SetColorTexture(0.03, 0.16, 0.22, 1)
+                end
                 row.statusText:SetText("|cffffcc66请先获得该增益或改用法术 ID|r")
             elseif item.entry and item.entry.sourceType == "cdm" then
                 row.statusText:SetText("|cff44ee66已同步 · 冷却管理器|r")
@@ -404,6 +443,8 @@ function NS.RefreshConfigWindow(statusOverride)
         else
             -- Unmatched custom watchList entry
             row.checkbox:Show()
+            row.triggerBtn:Hide()
+            row.nameText:SetWidth(310)
             row.icon:SetTexture(item.icon or 134400)
             row.nameText:SetText(item.name .. " |cff999999(自定义)|r")
             row.checkbox:SetChecked(true)
@@ -428,7 +469,7 @@ function NS.RefreshConfigWindow(statusOverride)
     if #displayItems == 0 then
         controls.emptyHint:Show()
         if activeList == "selfBuff" then
-            controls.emptyHint:SetText("自身增益提醒列表为空。\n在上方输入增益名称或 SpellID 添加（例如：魔甲术）。")
+            controls.emptyHint:SetText("自身增益提醒列表为空。\n在上方输入增益名称或 SpellID，选择「缺少时」或「存在时」后添加。")
         else
             controls.emptyHint:SetText("未读取到暴雪冷却管理器的光环列表。\n请确认已启用冷却管理器，或先打开原生设置后刷新列表。")
         end
@@ -444,7 +485,7 @@ local function CreateConfigWindow()
         return configFrame
     end
 
-    local f = CreateFrame("Frame", "ForeverMissingDebuffConfigFrame", UIParent, "BackdropTemplate")
+    local f = CreateFrame("Frame", "ForeverAuraWatchConfigFrame", UIParent, "BackdropTemplate")
     f:SetSize(700, 610)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
     f:SetFrameStrata("DIALOG")
@@ -468,13 +509,13 @@ local function CreateConfigWindow()
 
     -- Allow closing with ESC
     if UISpecialFrames then
-        table.insert(UISpecialFrames, "ForeverMissingDebuffConfigFrame")
+        table.insert(UISpecialFrames, "ForeverAuraWatchConfigFrame")
     end
 
     -- Title bar
     local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -14)
-    title:SetText("|cff44ddffForeverMissingDebuff|r  |cffffffff缺失光环提醒设置|r")
+    title:SetText("|cff44ddffForeverAuraWatch|r  |cffffffff光环状态提醒设置|r")
 
     local closeTop = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeTop:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
@@ -523,7 +564,7 @@ local function CreateConfigWindow()
     CreateSectionHeader(general, "暴雪冷却管理器", -184)
     Note(general, -250, "自动同步会将支持的技能加入原生冷却管理器。自身增益也可以直接读取玩家光环。")
     CreateSectionHeader(general, "提醒栏使用说明", -322)
-    Note(general, -358, "|cff44ddff自身增益|r  无需选择目标。缺少增益时，对应图标会发出青色光芒。")
+    Note(general, -358, "|cff44ddff自身增益|r  无需选择目标。支持按条设置「缺少时（青色发光）」或「存在时（翠绿色发光）」提醒。")
     Note(general, -400, "|cffffcc44目标减益|r  选中可攻击的存活目标后，缺少的减益会以金色图标提醒。")
     Note(general, -454, "在对应页签中解锁提醒栏，拖动示例图标调整位置，完成后锁定。设置会自动保存。")
 
@@ -610,7 +651,7 @@ local function CreateConfigWindow()
     minimapCB:SetPoint("TOPLEFT", general, "TOPLEFT", 365, -126)
     controls.minimapCB = minimapCB
 
-    local selfBuffCB = CreateCheckbox(bar, "提醒自身缺失增益", function(checked)
+    local selfBuffCB = CreateCheckbox(bar, "启用自身增益提醒", function(checked)
         NS.db.enableSelfBuffs = checked
         NS.UpdateActiveStates()
         NS.RefreshConfigWindow(checked and "自身增益提醒已开启" or "自身增益提醒已关闭")
@@ -663,6 +704,19 @@ local function CreateConfigWindow()
         addPlaceholder:SetShown(txt == "")
     end)
 
+    local addTriggerBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    addTriggerBtn:SetSize(76, 24)
+    addTriggerBtn:SetPoint("LEFT", addBox, "RIGHT", 8, 0)
+    addTriggerBtn:SetText("|cff44ddff缺少时|r")
+    addTriggerBtn:Hide()
+    addTriggerBtn:SetScript("OnClick", function()
+        pendingBuffTrigger = (pendingBuffTrigger == "present") and "missing" or "present"
+        NS.RefreshConfigWindow(pendingBuffTrigger == "present"
+            and "新增自身增益默认设为「存在时提醒」（翠绿色发光）"
+            or "新增自身增益默认设为「缺少时提醒」（青色发光）")
+    end)
+    controls.addTriggerBtn = addTriggerBtn
+
     local function SubmitAddBox()
         local txt = (addBox:GetText() or ""):match("^%s*(.-)%s*$")
         if txt == "" then
@@ -670,15 +724,16 @@ local function CreateConfigWindow()
         end
         local added, sync
         if activeList == "selfBuff" then
-            added = NS.AddSelfBuff(txt, false)
+            added = NS.AddSelfBuff(txt, false, pendingBuffTrigger)
         else
             added, sync = NS.AddWatchSpell(txt, false)
         end
         if added then
             addBox:SetText("")
             addBox:ClearFocus()
+            local trigLabel = (pendingBuffTrigger == "present") and "存在时" or "缺少时"
             local message = activeList == "selfBuff"
-                and ("已添加自身增益提醒: " .. txt)
+                and ("已添加自身增益提醒（" .. trigLabel .. "）: " .. txt)
                 or (sync and sync.message or ("已加入监控列表 " .. txt))
             NS.RefreshConfigWindow(message)
         else
@@ -725,7 +780,7 @@ local function CreateConfigWindow()
     listBox:SetBackdropColor(0.03, 0.04, 0.06, 0.85)
     listBox:SetBackdropBorderColor(0.25, 0.35, 0.45, 0.9)
 
-    local scrollFrame = CreateFrame("ScrollFrame", "ForeverMissingDebuffScrollFrame", listBox, "UIPanelScrollFrameTemplate")
+    local scrollFrame = CreateFrame("ScrollFrame", "ForeverAuraWatchScrollFrame", listBox, "UIPanelScrollFrameTemplate")
     scrollFrame:SetPoint("TOPLEFT", listBox, "TOPLEFT", 6, -6)
     scrollFrame:SetPoint("BOTTOMRIGHT", listBox, "BOTTOMRIGHT", -28, 6)
     controls.scrollFrame = scrollFrame
@@ -792,22 +847,22 @@ local function RegisterBlizzardOptionsShortcut()
         return
     end
     local panel = CreateFrame("Frame")
-    panel.name = "ForeverMissingDebuff"
+    panel.name = "ForeverAuraWatch"
 
     local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 16, -16)
-    title:SetText("ForeverMissingDebuff")
+    title:SetText("ForeverAuraWatch")
 
     local desc = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
     desc:SetWidth(520)
     desc:SetJustifyH("LEFT")
-    desc:SetText("提醒目标缺少指定减益，并在玩家缺少指定自身增益时显示青色发光图标。支持直接检测玩家光环及独立配置窗口。")
+    desc:SetText("监控玩家自身增益（支持缺少时青色发光与存在时翠绿色发光）及目标减益（缺少时金色发光），支持直接检测玩家光环与暴雪冷却管理器同步。")
 
     local openBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     openBtn:SetSize(180, 28)
     openBtn:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -16)
-    openBtn:SetText("打开配置窗口 (/fmd)")
+    openBtn:SetText("打开配置窗口 (/faw)")
     openBtn:SetScript("OnClick", function()
         if SettingsPanel and SettingsPanel:IsShown() then
             HideUIPanel(SettingsPanel)
@@ -815,7 +870,7 @@ local function RegisterBlizzardOptionsShortcut()
         NS.ToggleConfigWindow()
     end)
 
-    local ok, category = pcall(Settings.RegisterCanvasLayoutCategory, panel, "ForeverMissingDebuff")
+    local ok, category = pcall(Settings.RegisterCanvasLayoutCategory, panel, "ForeverAuraWatch")
     if ok and category then
         pcall(Settings.RegisterAddOnCategory, category)
     end
@@ -854,7 +909,7 @@ local function CreateMinimapButton()
         return minimapBtn
     end
 
-    local btn = CreateFrame("Button", "ForeverMissingDebuffMinimapButton", Minimap)
+    local btn = CreateFrame("Button", "ForeverAuraWatchMinimapButton", Minimap)
     btn:SetSize(32, 32)
     btn:SetFrameStrata("MEDIUM")
     btn:SetFrameLevel(8)
@@ -936,7 +991,7 @@ local function CreateMinimapButton()
 
     btn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:AddLine("|cff44ddffForeverMissingDebuff|r")
+        GameTooltip:AddLine("|cff44ddffForeverAuraWatch|r")
         GameTooltip:AddLine("左键：打开 / 关闭设置弹窗", 1, 1, 1)
         GameTooltip:AddLine("右键：预览发光图标 6 秒", 0.85, 0.85, 0.85)
         GameTooltip:AddLine("Shift + 右键：解锁 / 锁定图标位置", 0.85, 0.85, 0.85)

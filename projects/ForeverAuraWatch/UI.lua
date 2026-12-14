@@ -13,7 +13,7 @@ local function CreateBar(kind, prefix, label, samples)
     container:RegisterForDrag("LeftButton")
     container:Hide()
 
-    -- Drag handle shown only while unlocked (/fmd unlock)
+    -- Drag handle shown only while unlocked (/faw unlock)
     local dragBg = container:CreateTexture(nil, "BACKGROUND")
     dragBg:SetAllPoints(container)
     dragBg:SetColorTexture(0.05, 0.12, 0.18, 0.55)
@@ -110,13 +110,16 @@ local function CreateBar(kind, prefix, label, samples)
         return slots[index]
     end
 
-    -- Golden glow = missing target debuff, cyan glow = missing self buff
-    local function SetSlotKind(slot, kind)
-        if slot.kind == kind then
+    -- Golden glow = missing target debuff, cyan glow = missing self buff, emerald glow = present self buff
+    local function SetSlotKind(slot, style)
+        if slot.kind == style then
             return
         end
-        slot.kind = kind
-        if kind == "buff" then
+        slot.kind = style
+        if style == "buff_present" then
+            slot.outerGlow:SetVertexColor(0.20, 0.95, 0.48, 0.95)
+            slot.innerGlow:SetVertexColor(0.55, 1.0, 0.70, 0.7)
+        elseif style == "buff_missing" or style == "buff" then
             slot.outerGlow:SetVertexColor(0.20, 0.80, 1.0, 0.95)
             slot.innerGlow:SetVertexColor(0.55, 0.92, 1.0, 0.7)
         else
@@ -224,9 +227,17 @@ local function CreateBar(kind, prefix, label, samples)
         for i, entry in ipairs(entries) do
             local slot = EnsureSlot(i)
             local st = states[i]
-            SetSlotKind(slot, kind)
+            local trigger = (kind == "buff" and entry.trigger == "present") and "present" or "missing"
+            local slotStyle = (kind == "buff")
+                and (trigger == "present" and "buff_present" or "buff_missing")
+                or "debuff"
+            SetSlotKind(slot, slotStyle)
             if kind == "buff" and entry.name and (not entry.icon or entry.icon == 134400) then
-                slot.icon:SetColorTexture(0.03, 0.16, 0.22, 1)
+                if trigger == "present" then
+                    slot.icon:SetColorTexture(0.03, 0.20, 0.10, 1)
+                else
+                    slot.icon:SetColorTexture(0.03, 0.16, 0.22, 1)
+                end
                 if not slot.caption then
                     slot.caption = slot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                     slot.caption:SetPoint("CENTER")
@@ -239,29 +250,47 @@ local function CreateBar(kind, prefix, label, samples)
                 slot.icon:SetTexture(entry.icon or 134400)
             end
 
-            if anySecret then
+            if demo then
+                slot:SetAlpha(1)
+                slot:Show()
+                StartSlotGlow(slot)
+                table.insert(visibleIndices, i)
+            elseif anySecret then
                 -- Secret-safe mode: keep every slot mounted in fixed order; the engine flips alpha
                 slot:Show()
                 StartSlotGlow(slot)
-                if st and st.isSecret then
+                if st and st.suppressed then
+                    slot:SetAlpha(0)
+                elseif st and st.isSecret then
                     if slot.SetAlphaFromBoolean then
-                        slot:SetAlphaFromBoolean(st.active, 0, 1)
+                        if trigger == "present" then
+                            slot:SetAlphaFromBoolean(st.active, 1, 0)
+                        else
+                            slot:SetAlphaFromBoolean(st.active, 0, 1)
+                        end
                     else
                         slot:SetAlpha(0)
                     end
                 else
-                    slot:SetAlpha((st and st.active == true) and 0 or 1)
+                    local isActive = (st and st.active == true)
+                    local shouldAlert = (trigger == "present") and isActive or (not isActive)
+                    slot:SetAlpha(shouldAlert and 1 or 0)
                 end
                 table.insert(visibleIndices, i)
             else
-                if st and st.active == true then
-                    StopSlotGlow(slot)
-                    slot:Hide()
-                else
+                local shouldAlert = false
+                if not (st and st.suppressed) then
+                    local isActive = (st and st.active == true)
+                    shouldAlert = (trigger == "present") and isActive or (not isActive)
+                end
+                if shouldAlert then
                     slot:SetAlpha(1)
                     slot:Show()
                     StartSlotGlow(slot)
                     table.insert(visibleIndices, i)
+                else
+                    StopSlotGlow(slot)
+                    slot:Hide()
                 end
             end
         end
@@ -277,8 +306,8 @@ local function CreateBar(kind, prefix, label, samples)
     return bar
 end
 
-local buffs = CreateBar("buff", "ForeverMissingDebuffBuff", "自身增益", {136185})
-local debuffs = CreateBar("debuff", "ForeverMissingDebuff", "目标减益", {136118, 136139, 135817})
+local buffs = CreateBar("buff", "ForeverAuraWatchBuff", "自身增益", {136185})
+local debuffs = CreateBar("debuff", "ForeverAuraWatchDebuff", "目标减益", {136118, 136139, 135817})
 
 function NS.InitUI()
     buffs.Init(NS.db.buffBar)

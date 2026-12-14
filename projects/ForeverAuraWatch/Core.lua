@@ -99,12 +99,12 @@ end
 NS.SafeToString = SafeToString
 
 function NS.Print(msg)
-    DEFAULT_CHAT_FRAME:AddMessage("|cff44ddff[ForeverMissingDebuff]|r " .. tostring(msg))
+    DEFAULT_CHAT_FRAME:AddMessage("|cff44ddff[ForeverAuraWatch]|r " .. tostring(msg))
 end
 
 function NS.Debug(msg)
     if NS.db and NS.db.debug then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffaa99ff[FMD Debug]|r " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffaa99ff[FAW Debug]|r " .. tostring(msg))
     end
 end
 
@@ -175,11 +175,39 @@ local function CopyList(src)
     return out
 end
 
-local function InitDB()
-    if type(ForeverMissingDebuffDB) ~= "table" then
-        ForeverMissingDebuffDB = {}
+local function NormalizeTrigger(trigger)
+    return (trigger == "present") and "present" or "missing"
+end
+NS.NormalizeTrigger = NormalizeTrigger
+
+local function ExtractBuffSpec(item)
+    if type(item) == "table" then
+        local key = tostring(item.key or item[1] or ""):match("^%s*(.-)%s*$")
+        return key, NormalizeTrigger(item.trigger)
     end
-    NS.db = ForeverMissingDebuffDB
+    local key = tostring(item or ""):match("^%s*(.-)%s*$")
+    return key, "missing"
+end
+NS.ExtractBuffSpec = ExtractBuffSpec
+
+local function NormalizeSelfBuffList(list)
+    local out = {}
+    local seen = {}
+    for _, item in ipairs(list or {}) do
+        local key, trigger = ExtractBuffSpec(item)
+        if key ~= "" and not seen[key] then
+            seen[key] = true
+            table.insert(out, { key = key, trigger = trigger })
+        end
+    end
+    return out
+end
+
+local function InitDB()
+    if type(ForeverAuraWatchDB) ~= "table" then
+        ForeverAuraWatchDB = {}
+    end
+    NS.db = ForeverAuraWatchDB
     NS.db.buffIcons = NS.db.buffIcons or {}
 
     for k, v in pairs(DEFAULTS) do
@@ -207,7 +235,9 @@ local function InitDB()
         NS.db.watchList = CopyList(NS.DEFAULT_CLASS_SPELLS[classToken] or {})
     end
     if NS.db.selfBuffList == nil then
-        NS.db.selfBuffList = CopyList(NS.DEFAULT_CLASS_SELF_BUFFS[classToken] or {})
+        NS.db.selfBuffList = NormalizeSelfBuffList(NS.DEFAULT_CLASS_SELF_BUFFS[classToken] or {})
+    else
+        NS.db.selfBuffList = NormalizeSelfBuffList(NS.db.selfBuffList)
     end
     if NS.db.mode == nil then
         NS.db.mode = (#NS.db.watchList > 0) and "list" or "auto"
@@ -436,7 +466,8 @@ local function MatchesWatchList(entry, watchList)
         candidateNames[entry.name] = true
     end
 
-    for _, target in ipairs(watchList) do
+    for _, rawTarget in ipairs(watchList) do
+        local target = type(rawTarget) == "table" and (rawTarget.key or rawTarget[1]) or rawTarget
         local asNum = tonumber(target)
         if asNum and candidateIDs[asNum] then
             return true
@@ -499,7 +530,7 @@ function NS.RebuildTrackedEntries()
     -- 2. Build player self-buff list; direct aura checks work without a configured CDM entry.
     local selfBuffList = (NS.db and NS.db.selfBuffList) or {}
     for _, raw in ipairs(selfBuffList) do
-        local key = tostring(raw):match("^%s*(.-)%s*$")
+        local key, trigger = ExtractBuffSpec(raw)
         if key ~= "" then
             local matchedCDM = nil
             for _, entry in ipairs(allDiscovered) do
@@ -512,6 +543,7 @@ function NS.RebuildTrackedEntries()
             if matchedCDM then
                 table.insert(selfBuffEntries, {
                     kind = "buff",
+                    trigger = trigger,
                     sourceType = "cdm",
                     rawKey = key,
                     cooldownID = matchedCDM.cooldownID,
@@ -529,6 +561,7 @@ function NS.RebuildTrackedEntries()
                 local iconTex = NS.GetSpellTextureSafe(asNum or spellName)
                 table.insert(selfBuffEntries, {
                     kind = "buff",
+                    trigger = trigger,
                     sourceType = "direct",
                     rawKey = key,
                     cooldownID = nil,
@@ -788,8 +821,8 @@ function NS.IsSelfBuffWatched(entry)
     return MatchesWatchList(entry, NS.db.selfBuffList)
 end
 
--- Add/Remove helpers for player selfBuffList
-function NS.AddSelfBuff(nameOrID, skipSync)
+-- Add/Remove/Toggle helpers for player selfBuffList
+function NS.AddSelfBuff(nameOrID, skipSync, trigger)
     if not NS.db or not nameOrID then
         return false
     end
@@ -797,14 +830,16 @@ function NS.AddSelfBuff(nameOrID, skipSync)
     if val == "" then
         return false
     end
+    local trig = NormalizeTrigger(trigger)
 
     for _, existing in ipairs(NS.db.selfBuffList) do
-        if tostring(existing) == val then
+        local existingKey = ExtractBuffSpec(existing)
+        if existingKey == val then
             return false
         end
     end
 
-    table.insert(NS.db.selfBuffList, val)
+    table.insert(NS.db.selfBuffList, { key = val, trigger = trig })
 
     if not skipSync and NS.db.autoSyncCDM and not (InCombatLockdown and InCombatLockdown()) then
         NS.SyncWatchListToCDM(true)
@@ -815,6 +850,40 @@ function NS.AddSelfBuff(nameOrID, skipSync)
     return true
 end
 
+function NS.SetSelfBuffTrigger(nameOrID, trigger)
+    if not NS.db or not NS.db.selfBuffList or not nameOrID then
+        return false
+    end
+    local val = tostring(nameOrID):match("^%s*(.-)%s*$")
+    local trig = NormalizeTrigger(trigger)
+    for i, item in ipairs(NS.db.selfBuffList) do
+        local key = ExtractBuffSpec(item)
+        if key == val then
+            NS.db.selfBuffList[i] = { key = key, trigger = trig }
+            NS.RebuildTrackedEntries()
+            return true, trig
+        end
+    end
+    return false
+end
+
+function NS.ToggleSelfBuffTrigger(nameOrID)
+    if not NS.db or not NS.db.selfBuffList or not nameOrID then
+        return false
+    end
+    local val = tostring(nameOrID):match("^%s*(.-)%s*$")
+    for i, item in ipairs(NS.db.selfBuffList) do
+        local key, curTrigger = ExtractBuffSpec(item)
+        if key == val then
+            local nextTrigger = (curTrigger == "present") and "missing" or "present"
+            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger }
+            NS.RebuildTrackedEntries()
+            return true, nextTrigger
+        end
+    end
+    return false
+end
+
 function NS.RemoveSelfBuff(nameOrID, skipSync)
     if not NS.db or not nameOrID then
         return false
@@ -823,7 +892,8 @@ function NS.RemoveSelfBuff(nameOrID, skipSync)
     local removed = false
 
     for i = #NS.db.selfBuffList, 1, -1 do
-        if tostring(NS.db.selfBuffList[i]) == val then
+        local existingKey = ExtractBuffSpec(NS.db.selfBuffList[i])
+        if existingKey == val then
             table.remove(NS.db.selfBuffList, i)
             removed = true
         end
@@ -909,7 +979,7 @@ local function CommitCDMLayoutChanges(settings, dp, lm)
     end
 end
 
--- Automatically synchronize FMD's watchList into Blizzard's Cooldown Manager (out of combat)
+-- Automatically synchronize FAW's watchList into Blizzard's Cooldown Manager (out of combat)
 function NS.SyncWatchListToCDM(silent, retryID)
     local result = {
         ok = false,
@@ -1005,7 +1075,10 @@ function NS.SyncWatchListToCDM(silent, retryID)
         if not found then table.insert(result.failed, "未找到该监控项") end
     else
         for _, raw in ipairs(watchList) do SyncSpell(raw, false) end
-        for _, raw in ipairs(selfBuffList) do SyncSpell(raw, true) end
+        for _, raw in ipairs(selfBuffList) do
+            local key = ExtractBuffSpec(raw)
+            if key ~= "" then SyncSpell(key, true) end
+        end
     end
 
     -- 2. Optional two-way unsync: move unchecked auras out of TrackedBuff -> HiddenAura
@@ -1065,7 +1138,7 @@ function NS.SyncWatchListToCDM(silent, retryID)
         table.insert(parts, "冷却管理器库中未找到减益: " .. table.concat(result.missingFromCDM, "、"))
     end
     if #result.failed > 0 then
-        table.insert(parts, "未能自动写入（请手动拖入或发 /fmd diag 排查）: " .. table.concat(result.failed, "、"))
+        table.insert(parts, "未能自动写入（请手动拖入或发 /faw diag 排查）: " .. table.concat(result.failed, "、"))
     end
     if #parts == 0 then
         table.insert(parts, "同步完成（当前监控列表为空）")
@@ -1412,12 +1485,13 @@ function NS.UpdateActiveStates()
         }
     end
 
-    -- 1. Evaluate player self-buffs first (cyan glow when missing)
+    -- 1. Evaluate player self-buffs first (cyan glow when missing, emerald glow when present)
     if checkSelf then
         for _, entry in ipairs(NS.trackedSelfBuffs) do
             table.insert(displayEntries, entry)
             local activeVal, isSecret, source = NS.CheckPlayerBuffDirect(entry)
             local hasFrame = false
+            local suppressed = false
             if (source == "direct_unavailable" or source == "direct_combat_paused")
                 and entry.sourceType == "cdm" then
                 local cdmState = EvaluateCDMEntry(entry)
@@ -1426,20 +1500,25 @@ function NS.UpdateActiveStates()
                     isSecret = cdmState.isSecret
                     source = cdmState.source
                     hasFrame = true
-                elseif source == "direct_unavailable" then
-                    -- Avoid showing a false missing-buff alert if neither aura API nor a CDM frame is available.
-                    activeVal = true
+                else
+                    -- Avoid false alarms for both missing-mode and present-mode when check cannot run.
+                    suppressed = true
+                    if source == "direct_unavailable" then
+                        source = "check_unavailable"
+                    end
+                end
+            elseif source == "direct_unavailable" or source == "direct_combat_paused" then
+                suppressed = true
+                if source == "direct_unavailable" then
                     source = "check_unavailable"
                 end
-            elseif source == "direct_unavailable" then
-                activeVal = true
-                source = "check_unavailable"
             end
             table.insert(states, {
                 active = activeVal,
                 isSecret = isSecret,
                 source = source,
                 hasFrame = hasFrame,
+                suppressed = suppressed,
             })
         end
     end
@@ -1455,9 +1534,9 @@ function NS.UpdateActiveStates()
     NS.UpdateUIStates(displayEntries, states, false)
 end
 
--- Comprehensive diagnostic report (/fmd diag)
+-- Comprehensive diagnostic report (/faw diag)
 function NS.PrintDiagnostics()
-    NS.Print("=== ForeverMissingDebuff 诊断报告 ===")
+    NS.Print("=== ForeverAuraWatch 诊断报告 ===")
     local _, classToken = UnitClass("player")
     NS.Print(string.format(
         "职业=%s | 启用=%s | 模式=%s | 仅战斗=%s | 隐藏原生CDM=%s | 战斗中=%s",
@@ -1584,12 +1663,19 @@ function NS.PrintDiagnostics()
         NS.Print(string.format("  %d. %s (cdID=%s spellID=%s cat=%s)", i, e.name, tostring(e.cooldownID), tostring(e.spellID), e.category))
     end
 
+    local buffListSummary = {}
+    for _, raw in ipairs(NS.db.selfBuffList or {}) do
+        local key, trig = ExtractBuffSpec(raw)
+        if key ~= "" then
+            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. ")")
+        end
+    end
     NS.Print(string.format("[当前自身增益追踪] 启用=%s | 触发=%s | 共 %d 项 (selfBuffList=%s):",
-        tostring(NS.db.enableSelfBuffs ~= false), tostring(NS.ShouldCheckSelfBuffs()), #NS.trackedSelfBuffs, table.concat(NS.db.selfBuffList or {}, ", ")))
+        tostring(NS.db.enableSelfBuffs ~= false), tostring(NS.ShouldCheckSelfBuffs()), #NS.trackedSelfBuffs, table.concat(buffListSummary, ", ")))
     for i, sb in ipairs(NS.trackedSelfBuffs) do
         local activeVal, _, src = NS.CheckPlayerBuffDirect(sb)
-        NS.Print(string.format("  %d. %s (type=%s cdID=%s active=%s src=%s)",
-            i, sb.name, tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
+        NS.Print(string.format("  %d. %s (trigger=%s type=%s cdID=%s active=%s src=%s)",
+            i, sb.name, tostring(sb.trigger or "missing"), tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
     end
 
     -- 4. Dump CooldownViewerSettings / DataProvider / LayoutManager sync capability
@@ -1699,9 +1785,10 @@ eventFrame:SetScript("OnUpdate", function(self, elapsed)
     end
 end)
 
--- Slash commands: /fmd
-SLASH_FOREVERMISSINGDEBUFF1 = "/fmd"
-SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
+-- Slash commands: /faw (compatible with /fmd)
+SLASH_FOREVERAURAWATCH1 = "/faw"
+SLASH_FOREVERAURAWATCH2 = "/fmd"
+SlashCmdList["FOREVERAURAWATCH"] = function(msg)
     msg = (msg or ""):match("^%s*(.-)%s*$")
     local cmd, rest = msg:match("^(%S+)%s*(.-)$")
     cmd = (cmd or ""):lower()
@@ -1711,30 +1798,31 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         if NS.ToggleConfigWindow then
             NS.ToggleConfigWindow()
         else
-            NS.Print("配置界面未加载，请输入 /fmd help 查看命令。")
+            NS.Print("配置界面未加载，请输入 /faw help 查看命令。")
         end
         return
     end
 
     if cmd == "help" then
-        NS.Print("命令列表:")
-        NS.Print("  /fmd - 打开/关闭可视化配置弹窗")
-        NS.Print("  /fmd sync - 将当前监控列表一键同步到暴雪冷却管理器")
-        NS.Print("  /fmd diag - 打印冷却管理器与目标状态完整诊断")
-        NS.Print("  /fmd preview - 脱战预览 6 秒发光图标效果")
-        NS.Print("  /fmd unlock / lock - 解锁/锁定拖动位置")
-        NS.Print("  /fmd list - 查看监控列表与当前匹配项")
-        NS.Print("  /fmd add <技能名或ID> - 添加监控目标减益（自动同步到冷却设置）")
-        NS.Print("  /fmd remove <技能名或ID> - 移除目标减益")
-        NS.Print("  /fmd addbuff <技能名或ID> - 添加自身增益提醒（如 /fmd addbuff 魔甲术）")
-        NS.Print("  /fmd removebuff <技能名或ID> - 移除自身增益提醒")
-        NS.Print("  /fmd selfbuff - 开启/关闭自身增益提醒")
-        NS.Print("  /fmd mode list|auto - 切换模式（list=按勾选列表，auto=自动追踪CDM全部目标减益）")
-        NS.Print("  /fmd combat - 切换“目标减益仅战斗中提醒”")
-        NS.Print("  /fmd hidecdm - 切换隐藏/显示暴雪原生CDM增益框体（仅透明，不影响数据）")
-        NS.Print("  /fmd size 或 /fmd buffsize <像素> - 调整减益栏或增益栏图标尺寸")
-        NS.Print("  /fmd minimap - 显示/隐藏小地图快捷按钮")
-        NS.Print("  /fmd toggle - 总开关")
+        NS.Print("命令列表（/faw 与 /fmd 均可使用）:")
+        NS.Print("  /faw - 打开/关闭可视化配置弹窗")
+        NS.Print("  /faw sync - 将当前监控列表一键同步到暴雪冷却管理器")
+        NS.Print("  /faw diag - 打印冷却管理器与光环状态完整诊断")
+        NS.Print("  /faw preview - 预览 6 秒发光图标效果")
+        NS.Print("  /faw unlock / lock - 解锁/锁定拖动位置")
+        NS.Print("  /faw list - 查看目标减益与自身增益监控列表")
+        NS.Print("  /faw add <技能名或ID> - 添加监控目标减益（自动同步到冷却设置）")
+        NS.Print("  /faw remove <技能名或ID> - 移除目标减益")
+        NS.Print("  /faw addbuff [missing|present] <技能名或ID> - 添加自身增益提醒（默认缺少时，可加 present/存在）")
+        NS.Print("  /faw addpresent <技能名或ID> - 添加自身增益“存在时提醒”（如 /faw addpresent 暗影冥思）")
+        NS.Print("  /faw removebuff <技能名或ID> - 移除自身增益提醒")
+        NS.Print("  /faw selfbuff - 开启/关闭自身增益提醒")
+        NS.Print("  /faw mode list|auto - 切换模式（list=按勾选列表，auto=自动追踪CDM全部目标减益）")
+        NS.Print("  /faw combat - 切换“目标减益仅战斗中提醒”")
+        NS.Print("  /faw hidecdm - 切换隐藏/显示暴雪原生CDM增益框体（仅透明，不影响数据）")
+        NS.Print("  /faw size 或 /faw buffsize <像素> - 调整减益栏或增益栏图标尺寸")
+        NS.Print("  /faw minimap - 显示/隐藏小地图快捷按钮")
+        NS.Print("  /faw toggle - 总开关")
         return
     end
 
@@ -1756,7 +1844,7 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         if NS.RefreshConfigWindow then
             NS.RefreshConfigWindow()
         end
-        NS.Print("已解锁，按住图标区域拖动调整位置；完成后输入 /fmd lock 锁定。")
+        NS.Print("已解锁，按住图标区域拖动调整位置；完成后输入 /faw lock 锁定。")
     elseif cmd == "lock" then
         NS.db.locked, NS.db.buffBar.locked = true, true
         if NS.UpdateLockState then
@@ -1768,17 +1856,26 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         NS.Print("已锁定位置。")
     elseif cmd == "list" then
         NS.RebuildTrackedEntries()
-        NS.Print("当前模式: " .. tostring(NS.db.mode) .. " | 配置列表: " .. (#NS.db.watchList > 0 and table.concat(NS.db.watchList, "、") or "(空)"))
+        NS.Print("目标减益模式: " .. tostring(NS.db.mode) .. " | 配置列表: " .. (#NS.db.watchList > 0 and table.concat(NS.db.watchList, "、") or "(空)"))
         if #NS.trackedEntries == 0 then
-            NS.Print("当前未匹配到任何官方CDM监控项。输入 /fmd 打开设置界面勾选技能并同步，或输入 /fmd sync。")
+            NS.Print("  当前未匹配到任何官方CDM目标减益。输入 /faw 打开设置界面勾选技能并同步，或输入 /faw sync。")
         else
             for i, e in ipairs(NS.trackedEntries) do
                 NS.Print(string.format("  %d. %s (spellID=%s, cat=%s)", i, e.name, tostring(e.spellID), e.category))
             end
         end
+        NS.Print("自身增益监控（共 " .. #NS.trackedSelfBuffs .. " 项）:")
+        if #NS.trackedSelfBuffs == 0 then
+            NS.Print("  (空)")
+        else
+            for i, sb in ipairs(NS.trackedSelfBuffs) do
+                local trigLabel = (sb.trigger == "present") and "存在时提醒" or "缺少时提醒"
+                NS.Print(string.format("  %d. %s [%s] (type=%s)", i, sb.name, trigLabel, tostring(sb.sourceType)))
+            end
+        end
     elseif cmd == "add" then
         if rest == "" then
-            NS.Print("用法: /fmd add <技能名或SpellID>，例如: /fmd add 腐蚀术")
+            NS.Print("用法: /faw add <技能名或SpellID>，例如: /faw add 腐蚀术")
             return
         end
         local added, sync = NS.AddWatchSpell(rest)
@@ -1790,7 +1887,7 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         end
     elseif cmd == "remove" or cmd == "del" then
         if rest == "" then
-            NS.Print("用法: /fmd remove <技能名或SpellID>")
+            NS.Print("用法: /faw remove <技能名或SpellID>")
             return
         end
         if NS.RemoveWatchSpell(rest) then
@@ -1798,19 +1895,40 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         else
             NS.Print("未在列表中找到: " .. rest)
         end
-    elseif cmd == "addbuff" then
-        if rest == "" then
-            NS.Print("用法: /fmd addbuff <技能名或SpellID>，例如: /fmd addbuff 魔甲术")
+    elseif cmd == "addbuff" or cmd == "addpresent" then
+        local trigger = (cmd == "addpresent") and "present" or "missing"
+        local targetSpell = rest
+        if cmd == "addbuff" then
+            local first, tail = rest:match("^(%S+)%s+(.+)$")
+            if first and tail then
+                local fl = first:lower()
+                if fl == "present" or first == "存在" or first == "存在时" then
+                    trigger = "present"
+                    targetSpell = tail
+                elseif fl == "missing" or first == "缺少" or first == "缺少时" then
+                    trigger = "missing"
+                    targetSpell = tail
+                end
+            end
+        end
+        targetSpell = (targetSpell or ""):match("^%s*(.-)%s*$")
+        if targetSpell == "" then
+            if cmd == "addpresent" then
+                NS.Print("用法: /faw addpresent <技能名或SpellID>，例如: /faw addpresent 暗影冥思")
+            else
+                NS.Print("用法: /faw addbuff [missing|present] <技能名或SpellID>，例如: /faw addbuff 魔甲术")
+            end
             return
         end
-        if NS.AddSelfBuff(rest) then
-            NS.Print("已添加自身增益提醒: " .. rest)
+        if NS.AddSelfBuff(targetSpell, false, trigger) then
+            local trigLabel = (trigger == "present") and "存在时" or "缺少时"
+            NS.Print("已添加自身增益提醒（" .. trigLabel .. "）: " .. targetSpell)
         else
-            NS.Print("自身增益列表中已存在: " .. rest)
+            NS.Print("自身增益列表中已存在: " .. targetSpell)
         end
     elseif cmd == "removebuff" or cmd == "delbuff" then
         if rest == "" then
-            NS.Print("用法: /fmd removebuff <技能名或SpellID>")
+            NS.Print("用法: /faw removebuff <技能名或SpellID>")
             return
         end
         if NS.RemoveSelfBuff(rest) then
@@ -1832,7 +1950,7 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
             NS.ApplyNativeCDMVisibility()
             NS.Print("模式已切换为: " .. rest .. "（匹配 " .. #NS.trackedEntries .. " 项）")
         else
-            NS.Print("用法: /fmd mode list 或 /fmd mode auto")
+            NS.Print("用法: /faw mode list 或 /faw mode auto")
         end
     elseif cmd == "combat" then
         NS.db.onlyInCombat = not NS.db.onlyInCombat
@@ -1851,7 +1969,7 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
     elseif cmd == "size" or cmd == "buffsize" then
         local sz = tonumber(rest)
         if not sz or sz < 24 or sz > 128 then
-            NS.Print("用法: /fmd " .. cmd .. " <24-128>，例如 /fmd size 52")
+            NS.Print("用法: /faw " .. cmd .. " <24-128>，例如 /faw size 52")
             return
         end
         local layout = cmd == "buffsize" and NS.db.buffBar or NS.db
@@ -1882,6 +2000,6 @@ SlashCmdList["FOREVERMISSINGDEBUFF"] = function(msg)
         NS.db.debug = not NS.db.debug
         NS.Print("调试日志: " .. (NS.db.debug and "开启" or "关闭"))
     else
-        NS.Print("未知命令，输入 /fmd 打开设置弹窗，或 /fmd help 查看全部命令。")
+        NS.Print("未知命令，输入 /faw 打开设置弹窗，或 /faw help 查看全部命令。")
     end
 end
