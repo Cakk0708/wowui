@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: ForeverChatter - 聊天增强、过滤与手柄控制
+## Notes: Zero-dependency chat enhancement, spam/player filtering, and native GamePad chat control for WoW: Forever.
+## Notes-zhCN: 适用于魔兽世界：无限（Forever）的零依赖聊天增强插件，提供聊天美化增强、消息/玩家过滤与原生手柄聊天控制。
+## Author: wowui
+## Version: 1.0.0
+## SavedVariables: ForeverChatterDB
+
+Core.lua
+MsgTrim.lua
+CopyChat.lua
+ChatEnhance.lua
+ChatFilter.lua
+GamePadChat.lua
+Options.lua
+Minimap.lua

@@ -1,0 +1,17 @@
+<Bindings>
+    <Binding name="FOREVERCHATTER_GAMEPAD_FOCUS" header="FOREVERCHATTER_HEADER">
+        if ForeverChatterAPI and ForeverChatterAPI.ToggleGamePadFocus then
+            ForeverChatterAPI.ToggleGamePadFocus()
+        end
+    </Binding>
+    <Binding name="FOREVERCHATTER_COPY_CHAT">
+        if ForeverChatterAPI and ForeverChatterAPI.OpenCopyChat then
+            ForeverChatterAPI.OpenCopyChat()
+        end
+    </Binding>
+    <Binding name="FOREVERCHATTER_TOGGLE_FILTER">
+        if ForeverChatterAPI and ForeverChatterAPI.ToggleFilter then
+            ForeverChatterAPI.ToggleFilter()
+        end
+    </Binding>
+</Bindings>
