@@ -3,7 +3,7 @@
 ## Notes: Tracks player buffs (when missing or present) and missing target debuffs with glowing icons in WoW: Forever.
 ## Notes-zhCN: 监控自身增益（支持缺少时与存在时提醒）与目标减益（缺少时提醒），以发光图标直观提示，支持可视化配置与暴雪冷却设置同步。
 ## Author: ForeverAuraWatch
-## Version: 1.0.0
+## Version: 1.1.0
 ## SavedVariablesPerCharacter: ForeverAuraWatchDB
 
 Core.lua

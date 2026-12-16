@@ -183,24 +183,238 @@ NS.NormalizeTrigger = NormalizeTrigger
 local function ExtractBuffSpec(item)
     if type(item) == "table" then
         local key = tostring(item.key or item[1] or ""):match("^%s*(.-)%s*$")
-        return key, NormalizeTrigger(item.trigger)
+        local talent = (type(item.talent) == "string" and item.talent ~= "") and item.talent or "all"
+        return key, NormalizeTrigger(item.trigger), talent
     end
     local key = tostring(item or ""):match("^%s*(.-)%s*$")
-    return key, "missing"
+    return key, "missing", "all"
 end
 NS.ExtractBuffSpec = ExtractBuffSpec
+
+local function ExtractWatchSpec(item)
+    if type(item) == "table" then
+        local key = tostring(item.key or item[1] or ""):match("^%s*(.-)%s*$")
+        local talent = (type(item.talent) == "string" and item.talent ~= "") and item.talent or "all"
+        return key, talent
+    end
+    local key = tostring(item or ""):match("^%s*(.-)%s*$")
+    return key, "all"
+end
+NS.ExtractWatchSpec = ExtractWatchSpec
 
 local function NormalizeSelfBuffList(list)
     local out = {}
     local seen = {}
     for _, item in ipairs(list or {}) do
-        local key, trigger = ExtractBuffSpec(item)
+        local key, trigger, talent = ExtractBuffSpec(item)
         if key ~= "" and not seen[key] then
             seen[key] = true
-            table.insert(out, { key = key, trigger = trigger })
+            table.insert(out, { key = key, trigger = trigger, talent = talent })
         end
     end
     return out
+end
+
+local function NormalizeWatchList(list)
+    local out = {}
+    local seen = {}
+    for _, item in ipairs(list or {}) do
+        local key, talent = ExtractWatchSpec(item)
+        if key ~= "" and not seen[key] then
+            seen[key] = true
+            table.insert(out, { key = key, talent = talent })
+        end
+    end
+    return out
+end
+
+local function RememberTalentLabel(key, label)
+    if NS.db and key and key ~= "" and key ~= "all" and label and label ~= "" then
+        NS.db.talentLabels = NS.db.talentLabels or {}
+        NS.db.talentLabels[key] = label
+    end
+end
+
+-- Detect current talent/specialization across 12.x Retail-style specs and Classic-style talent groups
+function NS.GetActiveTalentInfo()
+    local mode, key, label = "default", "default", "默认天赋"
+
+    -- 1. Retail / 12.x specialization API
+    if GetSpecialization and GetSpecializationInfo then
+        local okIdx, specIdx = pcall(GetSpecialization)
+        if okIdx and type(specIdx) == "number" and specIdx > 0 then
+            local okInfo, specID, specName = pcall(GetSpecializationInfo, specIdx)
+            if okInfo and specID and not IsSecret(specID) then
+                mode = "spec"
+                key = "spec:" .. tostring(specID)
+                label = (type(specName) == "string" and specName ~= "" and not IsSecret(specName))
+                    and specName or ("专精" .. tostring(specIdx))
+                RememberTalentLabel(key, label)
+                return { mode = mode, key = key, label = label, index = specIdx, specID = specID }
+            end
+        end
+    end
+
+    -- 2. Classic / dual-talent group API
+    local activeGroup = nil
+    if C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
+        local ok, g = pcall(C_SpecializationInfo.GetActiveSpecGroup)
+        if ok and type(g) == "number" and g > 0 then
+            activeGroup = g
+        end
+    elseif GetActiveTalentGroup then
+        local ok, g = pcall(GetActiveTalentGroup)
+        if ok and type(g) == "number" and g > 0 then
+            activeGroup = g
+        end
+    end
+
+    if activeGroup then
+        mode = "group"
+        key = "group:" .. tostring(activeGroup)
+        label = "天赋" .. tostring(activeGroup)
+
+        -- Try to enrich label with dominant Classic talent tree name if available
+        if GetNumTalentTabs and GetTalentTabInfo then
+            local okTabs, numTabs = pcall(GetNumTalentTabs)
+            if okTabs and type(numTabs) == "number" and numTabs > 0 then
+                local bestName, bestPts = nil, 0
+                for t = 1, numTabs do
+                    local okTab, a, b, c, d, e = pcall(GetTalentTabInfo, t, false, false, activeGroup)
+                    if okTab then
+                        -- Classic returns (id, name, desc, icon, pointsSpent) or (name, icon, pointsSpent)
+                        local tName = type(b) == "string" and b or (type(a) == "string" and a or nil)
+                        local pts = type(e) == "number" and e or (type(c) == "number" and c or 0)
+                        if tName and pts > bestPts then
+                            bestName, bestPts = tName, pts
+                        end
+                    end
+                end
+                if bestName and bestPts > 0 then
+                    label = bestName .. "(" .. tostring(activeGroup) .. ")"
+                end
+            end
+        end
+
+        RememberTalentLabel(key, label)
+        return { mode = mode, key = key, label = label, index = activeGroup }
+    end
+
+    -- 3. Fallback: active trait loadout config if exposed without spec
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID then
+        local okCfg, cfgID = pcall(C_ClassTalents.GetActiveConfigID)
+        if okCfg and type(cfgID) == "number" and cfgID > 0 then
+            mode = "loadout"
+            key = "loadout:" .. tostring(cfgID)
+            label = "方案" .. tostring(cfgID)
+            if C_Traits and C_Traits.GetConfigInfo then
+                local okInfo, info = pcall(C_Traits.GetConfigInfo, cfgID)
+                if okInfo and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+                    label = info.name
+                end
+            end
+            RememberTalentLabel(key, label)
+            return { mode = mode, key = key, label = label, configID = cfgID }
+        end
+    end
+
+    RememberTalentLabel(key, label)
+    return { mode = mode, key = key, label = label }
+end
+
+function NS.GetAvailableTalents()
+    local list = {}
+    local seen = {}
+    local function Add(key, label)
+        if key and key ~= "" and key ~= "all" and not seen[key] then
+            seen[key] = true
+            RememberTalentLabel(key, label)
+            table.insert(list, { key = key, label = label })
+        end
+    end
+
+    local active = NS.GetActiveTalentInfo()
+
+    -- Enumerate all class specializations if Retail-style spec API is active
+    if active.mode == "spec" and GetNumSpecializations and GetSpecializationInfo then
+        local okNum, num = pcall(GetNumSpecializations)
+        if okNum and type(num) == "number" and num > 0 then
+            for i = 1, num do
+                local okInfo, specID, specName = pcall(GetSpecializationInfo, i)
+                if okInfo and specID and not IsSecret(specID) then
+                    local name = (type(specName) == "string" and specName ~= "" and not IsSecret(specName))
+                        and specName or ("专精" .. tostring(i))
+                    Add("spec:" .. tostring(specID), name)
+                end
+            end
+        end
+    elseif active.mode == "group" then
+        local numGroups = 1
+        if C_SpecializationInfo and C_SpecializationInfo.GetNumSpecGroups then
+            local ok, n = pcall(C_SpecializationInfo.GetNumSpecGroups)
+            if ok and type(n) == "number" and n > 0 then numGroups = n end
+        elseif GetNumTalentGroups then
+            local ok, n = pcall(GetNumTalentGroups)
+            if ok and type(n) == "number" and n > 0 then numGroups = n end
+        end
+        for g = 1, math.max(numGroups, active.index or 1) do
+            local gk = "group:" .. tostring(g)
+            local cached = NS.db and NS.db.talentLabels and NS.db.talentLabels[gk]
+            Add(gk, (g == active.index and active.label) or cached or ("天赋" .. tostring(g)))
+        end
+    end
+
+    -- Ensure active talent is always present
+    Add(active.key, active.label)
+    return list, active
+end
+
+function NS.GetTalentLabel(talentKey)
+    if not talentKey or talentKey == "" or talentKey == "all" then
+        return "全天赋"
+    end
+    local avail, active = NS.GetAvailableTalents()
+    if active and active.key == talentKey then
+        return active.label
+    end
+    for _, t in ipairs(avail) do
+        if t.key == talentKey then
+            return t.label
+        end
+    end
+    if NS.db and NS.db.talentLabels and NS.db.talentLabels[talentKey] then
+        return NS.db.talentLabels[talentKey]
+    end
+    return talentKey
+end
+
+function NS.IsTalentMatched(ruleTalent)
+    if not ruleTalent or ruleTalent == "" or ruleTalent == "all" then
+        return true
+    end
+    local active = NS.GetActiveTalentInfo()
+    return active and active.key == ruleTalent
+end
+
+function NS.GetNextTalentKey(currentKey)
+    local avail, active = NS.GetAvailableTalents()
+    local cur = (type(currentKey) == "string" and currentKey ~= "") and currentKey or "all"
+    local order = { "all" }
+    -- Put active talent right after "all" so a single click binds to current talent
+    if active and active.key and active.key ~= "all" then
+        table.insert(order, active.key)
+    end
+    for _, t in ipairs(avail) do
+        if t.key ~= (active and active.key) then
+            table.insert(order, t.key)
+        end
+    end
+    for i, k in ipairs(order) do
+        if k == cur then
+            return order[(i % #order) + 1]
+        end
+    end
+    return "all"
 end
 
 local function InitDB()
@@ -209,6 +423,7 @@ local function InitDB()
     end
     NS.db = ForeverAuraWatchDB
     NS.db.buffIcons = NS.db.buffIcons or {}
+    NS.db.talentLabels = NS.db.talentLabels or {}
 
     for k, v in pairs(DEFAULTS) do
         if NS.db[k] == nil then
@@ -232,7 +447,9 @@ local function InitDB()
     if NS.db.buffBar.locked == nil then NS.db.buffBar.locked = NS.db.locked end
     local _, classToken = UnitClass("player")
     if NS.db.watchList == nil then
-        NS.db.watchList = CopyList(NS.DEFAULT_CLASS_SPELLS[classToken] or {})
+        NS.db.watchList = NormalizeWatchList(NS.DEFAULT_CLASS_SPELLS[classToken] or {})
+    else
+        NS.db.watchList = NormalizeWatchList(NS.db.watchList)
     end
     if NS.db.selfBuffList == nil then
         NS.db.selfBuffList = NormalizeSelfBuffList(NS.DEFAULT_CLASS_SELF_BUFFS[classToken] or {})
@@ -501,15 +718,19 @@ function NS.RebuildTrackedEntries()
 
     -- 1. Build target debuff list according to mode ("list" vs "auto")
     if NS.db.mode == "list" then
-        -- Preserve user watchList ordering
+        -- Preserve user watchList ordering (only include rules active for current talent)
         local matchedByOrder = {}
         local usedCD = {}
         for _, watchItem in ipairs(NS.db.watchList) do
-            for _, entry in ipairs(allDiscovered) do
-                if entry.selfAura ~= true and not usedCD[entry.cooldownID] and MatchesWatchList(entry, { watchItem }) then
-                    usedCD[entry.cooldownID] = true
-                    table.insert(matchedByOrder, entry)
-                    break
+            local key, talent = ExtractWatchSpec(watchItem)
+            if key ~= "" and NS.IsTalentMatched(talent) then
+                for _, entry in ipairs(allDiscovered) do
+                    if entry.selfAura ~= true and not usedCD[entry.cooldownID] and MatchesWatchList(entry, { key }) then
+                        usedCD[entry.cooldownID] = true
+                        entry.talent = talent
+                        table.insert(matchedByOrder, entry)
+                        break
+                    end
                 end
             end
         end
@@ -530,8 +751,8 @@ function NS.RebuildTrackedEntries()
     -- 2. Build player self-buff list; direct aura checks work without a configured CDM entry.
     local selfBuffList = (NS.db and NS.db.selfBuffList) or {}
     for _, raw in ipairs(selfBuffList) do
-        local key, trigger = ExtractBuffSpec(raw)
-        if key ~= "" then
+        local key, trigger, talent = ExtractBuffSpec(raw)
+        if key ~= "" and NS.IsTalentMatched(talent) then
             local matchedCDM = nil
             for _, entry in ipairs(allDiscovered) do
                 if MatchesWatchList(entry, { key }) then
@@ -544,6 +765,7 @@ function NS.RebuildTrackedEntries()
                 table.insert(selfBuffEntries, {
                     kind = "buff",
                     trigger = trigger,
+                    talent = talent,
                     sourceType = "cdm",
                     rawKey = key,
                     cooldownID = matchedCDM.cooldownID,
@@ -562,6 +784,7 @@ function NS.RebuildTrackedEntries()
                 table.insert(selfBuffEntries, {
                     kind = "buff",
                     trigger = trigger,
+                    talent = talent,
                     sourceType = "direct",
                     rawKey = key,
                     cooldownID = nil,
@@ -735,8 +958,8 @@ function NS.IsEntryWatched(entry)
     return MatchesWatchList(entry, NS.db.watchList)
 end
 
--- Add/Remove helpers for watchList (shared by Options dialog and slash commands)
-function NS.AddWatchSpell(nameOrID, skipSync)
+-- Add/Remove/Talent helpers for watchList (shared by Options dialog and slash commands)
+function NS.AddWatchSpell(nameOrID, skipSync, talent)
     if not NS.db or not nameOrID then
         return false
     end
@@ -744,24 +967,70 @@ function NS.AddWatchSpell(nameOrID, skipSync)
     if val == "" then
         return false
     end
+    local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
 
     for _, existing in ipairs(NS.db.watchList) do
-        if tostring(existing) == val then
+        local existingKey = ExtractWatchSpec(existing)
+        if existingKey == val then
             return false
         end
     end
 
     local syncResult
-    table.insert(NS.db.watchList, val)
+    table.insert(NS.db.watchList, { key = val, talent = ruleTalent })
     NS.db.mode = "list"
 
-    if not skipSync and NS.db.autoSyncCDM and not (InCombatLockdown and InCombatLockdown()) then
+    if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
         syncResult = NS.SyncWatchListToCDM(true)
     else
         NS.RebuildTrackedEntries()
         NS.ApplyNativeCDMVisibility()
     end
     return true, syncResult
+end
+
+function NS.GetWatchSpellTalent(entryOrKey)
+    if not NS.db or not NS.db.watchList or not entryOrKey then
+        return "all"
+    end
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    for _, item in ipairs(NS.db.watchList) do
+        local key, talent = ExtractWatchSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            return talent
+        end
+    end
+    return "all"
+end
+
+function NS.SetWatchSpellTalent(entryOrKey, talent)
+    if not NS.db or not NS.db.watchList or not entryOrKey then
+        return false
+    end
+    local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    local updated = false
+    for i, item in ipairs(NS.db.watchList) do
+        local key = ExtractWatchSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            NS.db.watchList[i] = { key = key, talent = ruleTalent }
+            updated = true
+        end
+    end
+    if updated then
+        NS.RebuildTrackedEntries()
+        NS.ApplyNativeCDMVisibility()
+        return true, ruleTalent
+    end
+    return false
+end
+
+function NS.CycleWatchSpellTalent(entryOrKey)
+    local cur = NS.GetWatchSpellTalent(entryOrKey)
+    local nextKey = NS.GetNextTalentKey(cur)
+    return NS.SetWatchSpellTalent(entryOrKey, nextKey)
 end
 
 function NS.RemoveWatchSpell(nameOrID, skipSync)
@@ -773,7 +1042,8 @@ function NS.RemoveWatchSpell(nameOrID, skipSync)
 
     -- Match either exact watchList string or linked spell names/IDs
     for i = #NS.db.watchList, 1, -1 do
-        if tostring(NS.db.watchList[i]) == val then
+        local existingKey = ExtractWatchSpec(NS.db.watchList[i])
+        if existingKey == val then
             table.remove(NS.db.watchList, i)
             removed = true
         end
@@ -821,8 +1091,8 @@ function NS.IsSelfBuffWatched(entry)
     return MatchesWatchList(entry, NS.db.selfBuffList)
 end
 
--- Add/Remove/Toggle helpers for player selfBuffList
-function NS.AddSelfBuff(nameOrID, skipSync, trigger)
+-- Add/Remove/Toggle/Talent helpers for player selfBuffList
+function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent)
     if not NS.db or not nameOrID then
         return false
     end
@@ -831,6 +1101,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger)
         return false
     end
     local trig = NormalizeTrigger(trigger)
+    local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
 
     for _, existing in ipairs(NS.db.selfBuffList) do
         local existingKey = ExtractBuffSpec(existing)
@@ -839,9 +1110,9 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger)
         end
     end
 
-    table.insert(NS.db.selfBuffList, { key = val, trigger = trig })
+    table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent })
 
-    if not skipSync and NS.db.autoSyncCDM and not (InCombatLockdown and InCombatLockdown()) then
+    if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
         NS.SyncWatchListToCDM(true)
     else
         NS.RebuildTrackedEntries()
@@ -857,9 +1128,9 @@ function NS.SetSelfBuffTrigger(nameOrID, trigger)
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     local trig = NormalizeTrigger(trigger)
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key = ExtractBuffSpec(item)
+        local key, _, talent = ExtractBuffSpec(item)
         if key == val then
-            NS.db.selfBuffList[i] = { key = key, trigger = trig }
+            NS.db.selfBuffList[i] = { key = key, trigger = trig, talent = talent }
             NS.RebuildTrackedEntries()
             return true, trig
         end
@@ -873,15 +1144,59 @@ function NS.ToggleSelfBuffTrigger(nameOrID)
     end
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, curTrigger = ExtractBuffSpec(item)
+        local key, curTrigger, talent = ExtractBuffSpec(item)
         if key == val then
             local nextTrigger = (curTrigger == "present") and "missing" or "present"
-            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger }
+            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger, talent = talent }
             NS.RebuildTrackedEntries()
             return true, nextTrigger
         end
     end
     return false
+end
+
+function NS.GetSelfBuffTalent(entryOrKey)
+    if not NS.db or not NS.db.selfBuffList or not entryOrKey then
+        return "all"
+    end
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    for _, item in ipairs(NS.db.selfBuffList) do
+        local key, _, talent = ExtractBuffSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            return talent
+        end
+    end
+    return "all"
+end
+
+function NS.SetSelfBuffTalent(entryOrKey, talent)
+    if not NS.db or not NS.db.selfBuffList or not entryOrKey then
+        return false
+    end
+    local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    local updated = false
+    for i, item in ipairs(NS.db.selfBuffList) do
+        local key, curTrigger = ExtractBuffSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = ruleTalent }
+            updated = true
+        end
+    end
+    if updated then
+        NS.RebuildTrackedEntries()
+        NS.ApplyNativeCDMVisibility()
+        return true, ruleTalent
+    end
+    return false
+end
+
+function NS.CycleSelfBuffTalent(entryOrKey)
+    local cur = NS.GetSelfBuffTalent(entryOrKey)
+    local nextKey = NS.GetNextTalentKey(cur)
+    return NS.SetSelfBuffTalent(entryOrKey, nextKey)
 end
 
 function NS.RemoveSelfBuff(nameOrID, skipSync)
@@ -1074,10 +1389,17 @@ function NS.SyncWatchListToCDM(silent, retryID)
         end
         if not found then table.insert(result.failed, "未找到该监控项") end
     else
-        for _, raw in ipairs(watchList) do SyncSpell(raw, false) end
+        for _, raw in ipairs(watchList) do
+            local key, talent = ExtractWatchSpec(raw)
+            if key ~= "" and NS.IsTalentMatched(talent) then
+                SyncSpell(key, false)
+            end
+        end
         for _, raw in ipairs(selfBuffList) do
-            local key = ExtractBuffSpec(raw)
-            if key ~= "" then SyncSpell(key, true) end
+            local key, _, talent = ExtractBuffSpec(raw)
+            if key ~= "" and NS.IsTalentMatched(talent) then
+                SyncSpell(key, true)
+            end
         end
     end
 
@@ -1657,17 +1979,33 @@ function NS.PrintDiagnostics()
         end
     end
 
-    -- 3. Dump current matched trackedEntries & selfBuffs
-    NS.Print(string.format("[当前目标减益追踪] 共 %d 项 (watchList=%s):", #NS.trackedEntries, table.concat(NS.db.watchList or {}, ", ")))
+    -- 3. Dump current talent & matched trackedEntries & selfBuffs
+    local availTalents, activeTalent = NS.GetAvailableTalents()
+    local availSummary = {}
+    for _, t in ipairs(availTalents) do
+        table.insert(availSummary, t.label .. "(" .. t.key .. ")")
+    end
+    NS.Print(string.format("[当前天赋识别] mode=%s | key=%s | 名称=%s | 可用=%s",
+        tostring(activeTalent.mode), tostring(activeTalent.key), tostring(activeTalent.label),
+        #availSummary > 0 and table.concat(availSummary, ", ") or "(无)"))
+
+    local watchListSummary = {}
+    for _, raw in ipairs(NS.db.watchList or {}) do
+        local key, talent = ExtractWatchSpec(raw)
+        if key ~= "" then
+            table.insert(watchListSummary, key .. "[" .. NS.GetTalentLabel(talent) .. "]")
+        end
+    end
+    NS.Print(string.format("[当前目标减益追踪] 共 %d 项 (watchList=%s):", #NS.trackedEntries, table.concat(watchListSummary, ", ")))
     for i, e in ipairs(NS.trackedEntries) do
         NS.Print(string.format("  %d. %s (cdID=%s spellID=%s cat=%s)", i, e.name, tostring(e.cooldownID), tostring(e.spellID), e.category))
     end
 
     local buffListSummary = {}
     for _, raw in ipairs(NS.db.selfBuffList or {}) do
-        local key, trig = ExtractBuffSpec(raw)
+        local key, trig, talent = ExtractBuffSpec(raw)
         if key ~= "" then
-            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. ")")
+            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. "/" .. NS.GetTalentLabel(talent) .. ")")
         end
     end
     NS.Print(string.format("[当前自身增益追踪] 启用=%s | 触发=%s | 共 %d 项 (selfBuffList=%s):",
@@ -1726,6 +2064,11 @@ eventFrame:RegisterEvent("UNIT_HEALTH")
 eventFrame:RegisterEvent("SPELLS_CHANGED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_CONTROL_GAINED")
 pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_CONTROL_LOST")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_SPECIALIZATION_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "ACTIVE_PLAYER_SPECIALIZATION_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "ACTIVE_TALENT_GROUP_CHANGED")
+pcall(eventFrame.RegisterEvent, eventFrame, "PLAYER_TALENT_UPDATE")
+pcall(eventFrame.RegisterEvent, eventFrame, "TRAIT_CONFIG_UPDATED")
 pcall(eventFrame.RegisterEvent, eventFrame, "COOLDOWN_VIEWER_DATA_LOADED")
 pcall(eventFrame.RegisterEvent, eventFrame, "COOLDOWN_VIEWER_TABLE_HOTFIXED")
 pcall(eventFrame.RegisterEvent, eventFrame, "COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED")
@@ -1746,15 +2089,25 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
             NS.ApplyNativeCDMVisibility()
         end
     elseif event == "PLAYER_ENTERING_WORLD" or event == "SPELLS_CHANGED"
+        or event == "PLAYER_SPECIALIZATION_CHANGED"
+        or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
+        or event == "ACTIVE_TALENT_GROUP_CHANGED"
+        or event == "PLAYER_TALENT_UPDATE"
+        or event == "TRAIT_CONFIG_UPDATED"
         or event == "COOLDOWN_VIEWER_DATA_LOADED"
         or event == "COOLDOWN_VIEWER_TABLE_HOTFIXED"
         or event == "COOLDOWN_VIEWER_SPELL_OVERRIDE_UPDATED" then
         NS.HookCooldownViewers()
         NS.RebuildTrackedEntries()
         NS.ApplyNativeCDMVisibility()
-        -- Retry shortly after login in case Blizzard_CooldownViewer initializes lazily
-        if event == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
-            C_Timer.After(1.0, function()
+        -- Retry shortly after login or talent change in case Blizzard_CooldownViewer updates lazily
+        if (event == "PLAYER_ENTERING_WORLD"
+            or event == "PLAYER_SPECIALIZATION_CHANGED"
+            or event == "ACTIVE_PLAYER_SPECIALIZATION_CHANGED"
+            or event == "ACTIVE_TALENT_GROUP_CHANGED")
+            and C_Timer and C_Timer.After then
+            local delay = (event == "PLAYER_ENTERING_WORLD") and 1.0 or 0.4
+            C_Timer.After(delay, function()
                 NS.HookCooldownViewers()
                 NS.RebuildTrackedEntries()
                 NS.ApplyNativeCDMVisibility()
@@ -1816,6 +2169,7 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
         NS.Print("  /faw addbuff [missing|present] <技能名或ID> - 添加自身增益提醒（默认缺少时，可加 present/存在）")
         NS.Print("  /faw addpresent <技能名或ID> - 添加自身增益“存在时提醒”（如 /faw addpresent 暗影冥思）")
         NS.Print("  /faw removebuff <技能名或ID> - 移除自身增益提醒")
+        NS.Print("  /faw talent <技能名或ID> [all|current] - 切换规则生效天赋（全天赋/仅当前天赋）")
         NS.Print("  /faw selfbuff - 开启/关闭自身增益提醒")
         NS.Print("  /faw mode list|auto - 切换模式（list=按勾选列表，auto=自动追踪CDM全部目标减益）")
         NS.Print("  /faw combat - 切换“目标减益仅战斗中提醒”")
@@ -1856,22 +2210,66 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
         NS.Print("已锁定位置。")
     elseif cmd == "list" then
         NS.RebuildTrackedEntries()
-        NS.Print("目标减益模式: " .. tostring(NS.db.mode) .. " | 配置列表: " .. (#NS.db.watchList > 0 and table.concat(NS.db.watchList, "、") or "(空)"))
+        local activeTalent = NS.GetActiveTalentInfo()
+        NS.Print("当前天赋: " .. tostring(activeTalent.label) .. " (" .. tostring(activeTalent.key) .. ")")
+        local watchDesc = {}
+        for _, raw in ipairs(NS.db.watchList or {}) do
+            local key, talent = ExtractWatchSpec(raw)
+            if key ~= "" then
+                table.insert(watchDesc, key .. "[" .. NS.GetTalentLabel(talent) .. "]")
+            end
+        end
+        NS.Print("目标减益模式: " .. tostring(NS.db.mode) .. " | 配置列表: " .. (#watchDesc > 0 and table.concat(watchDesc, "、") or "(空)"))
         if #NS.trackedEntries == 0 then
-            NS.Print("  当前未匹配到任何官方CDM目标减益。输入 /faw 打开设置界面勾选技能并同步，或输入 /faw sync。")
+            NS.Print("  当前天赋未匹配到任何官方CDM目标减益。输入 /faw 打开设置界面勾选技能并同步，或输入 /faw sync。")
         else
             for i, e in ipairs(NS.trackedEntries) do
                 NS.Print(string.format("  %d. %s (spellID=%s, cat=%s)", i, e.name, tostring(e.spellID), e.category))
             end
         end
-        NS.Print("自身增益监控（共 " .. #NS.trackedSelfBuffs .. " 项）:")
-        if #NS.trackedSelfBuffs == 0 then
+        NS.Print("自身增益监控（当前天赋生效 " .. #NS.trackedSelfBuffs .. " / 共 " .. #(NS.db.selfBuffList or {}) .. " 项）:")
+        if #(NS.db.selfBuffList or {}) == 0 then
             NS.Print("  (空)")
         else
-            for i, sb in ipairs(NS.trackedSelfBuffs) do
-                local trigLabel = (sb.trigger == "present") and "存在时提醒" or "缺少时提醒"
-                NS.Print(string.format("  %d. %s [%s] (type=%s)", i, sb.name, trigLabel, tostring(sb.sourceType)))
+            for i, raw in ipairs(NS.db.selfBuffList) do
+                local key, trig, talent = ExtractBuffSpec(raw)
+                local trigLabel = (trig == "present") and "存在时提醒" or "缺少时提醒"
+                local stateTag = NS.IsTalentMatched(talent) and "生效" or "非当前天赋"
+                NS.Print(string.format("  %d. %s [%s / %s · %s]", i, key, trigLabel, NS.GetTalentLabel(talent), stateTag))
             end
+        end
+    elseif cmd == "talent" then
+        local first, second = rest:match("^(%S+)%s*(.-)$")
+        local spellKey = (first or ""):match("^%s*(.-)%s*$")
+        local modeArg = (second or ""):match("^%s*(.-)%s*$"):lower()
+        if spellKey == "" then
+            local activeTalent = NS.GetActiveTalentInfo()
+            NS.Print("当前天赋: " .. tostring(activeTalent.label) .. " (" .. tostring(activeTalent.key) .. ")")
+            NS.Print("用法: /faw talent <技能名或ID> [all|current]（省略后缀则循环切换）")
+            return
+        end
+        local targetTalent = nil
+        if modeArg == "all" or modeArg == "全天赋" then
+            targetTalent = "all"
+        elseif modeArg == "current" or modeArg == "cur" or modeArg == "当前" then
+            targetTalent = NS.GetActiveTalentInfo().key
+        end
+        local updated, finalKey
+        if targetTalent then
+            updated, finalKey = NS.SetSelfBuffTalent(spellKey, targetTalent)
+            if not updated then
+                updated, finalKey = NS.SetWatchSpellTalent(spellKey, targetTalent)
+            end
+        else
+            updated, finalKey = NS.CycleSelfBuffTalent(spellKey)
+            if not updated then
+                updated, finalKey = NS.CycleWatchSpellTalent(spellKey)
+            end
+        end
+        if updated then
+            NS.Print("已将「" .. spellKey .. "」生效天赋设为: " .. NS.GetTalentLabel(finalKey))
+        else
+            NS.Print("未在目标减益或自身增益列表中找到: " .. spellKey)
         end
     elseif cmd == "add" then
         if rest == "" then

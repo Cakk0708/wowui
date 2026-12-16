@@ -135,11 +135,30 @@ local function GetOrCreateRow(scrollChild, index)
     row.delBtn = delBtn
 
     local triggerBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    triggerBtn:SetSize(64, 20)
+    triggerBtn:SetSize(60, 20)
     triggerBtn:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
     triggerBtn:SetText("缺少时")
     triggerBtn:Hide()
     row.triggerBtn = triggerBtn
+
+    local talentBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    talentBtn:SetSize(78, 20)
+    talentBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    talentBtn:SetPoint("RIGHT", triggerBtn, "LEFT", -6, 0)
+    talentBtn:SetText("全天赋")
+    talentBtn:Hide()
+    talentBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("生效天赋设置", 0.27, 0.87, 1)
+        GameTooltip:AddLine("当前生效：" .. (self._talentLabel or "全天赋"), 1, 1, 1)
+        GameTooltip:AddLine("左键：切换为「仅当前天赋」或其他天赋", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("右键：快速重置为「全天赋」", 0.7, 0.85, 1)
+        GameTooltip:Show()
+    end)
+    talentBtn:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    row.talentBtn = talentBtn
 
     local statusText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     statusText:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
@@ -203,8 +222,8 @@ local function BuildDisplayItems()
 
     -- Append custom watchList entries that were not found in CDM catalog
     for _, raw in ipairs(watchList) do
-        local key = tostring(raw)
-        if not matchedWatchKeys[key] then
+        local key, talent = NS.ExtractWatchSpec(raw)
+        if key ~= "" and not matchedWatchKeys[key] then
             local foundInCatalog = false
             for _, entry in ipairs(catalog) do
                 if entry.name == key or tostring(entry.spellID) == key or tostring(entry.overrideSpellID) == key then
@@ -219,6 +238,7 @@ local function BuildDisplayItems()
                 table.insert(items, {
                     kind = "custom",
                     rawKey = key,
+                    talent = talent,
                     name = displayName,
                     icon = iconTex,
                     watched = true,
@@ -241,7 +261,7 @@ local function BuildSelfBuffDisplayItems()
     end
 
     for _, raw in ipairs((NS.db and NS.db.selfBuffList) or {}) do
-        local key, trigger = NS.ExtractBuffSpec(raw)
+        local key, trigger, talent = NS.ExtractBuffSpec(raw)
         if key ~= "" then
             local entry = trackedByKey[key]
             local spellID = tonumber(key)
@@ -254,6 +274,7 @@ local function BuildSelfBuffDisplayItems()
                 kind = "selfBuff",
                 rawKey = key,
                 trigger = trigger,
+                talent = talent,
                 name = name,
                 icon = icon,
                 entry = entry,
@@ -262,6 +283,16 @@ local function BuildSelfBuffDisplayItems()
     end
 
     return items
+end
+
+local function FormatTalentButtonText(talentKey)
+    if not talentKey or talentKey == "" or talentKey == "all" then
+        return "|cffbbbbbb全天赋|r", "全天赋"
+    end
+    local label = NS.GetTalentLabel(talentKey)
+    local matched = NS.IsTalentMatched(talentKey)
+    local color = matched and "|cffffcc44" or "|cff888888"
+    return color .. "仅:" .. label .. "|r", "仅「" .. label .. "」" .. (matched and "（当前生效）" or "（非当前天赋）")
 end
 
 -- Refresh all controls and rows inside the configuration window
@@ -287,7 +318,9 @@ function NS.RefreshConfigWindow(statusOverride)
     controls.general:SetShown(activeList == "general")
     controls.advanced:SetShown(activeList == "advanced")
     controls.bar:SetShown(barPage)
-    local summary = string.format("目标减益 %d 项（%s） · 自身增益 %d 项（%s）",
+    local activeTalent = NS.GetActiveTalentInfo and NS.GetActiveTalentInfo() or { label = "默认天赋" }
+    local summary = string.format("当前天赋：%s · 目标减益 %d 项（%s） · 自身增益 %d 项（%s）",
+        tostring(activeTalent.label),
         #NS.trackedEntries, NS.db.enableDebuffs and "开启" or "关闭",
         #NS.trackedSelfBuffs, NS.db.enableSelfBuffs and "开启" or "关闭")
     controls.statusFooter:SetText(statusOverride or summary)
@@ -344,22 +377,78 @@ function NS.RefreshConfigWindow(statusOverride)
             local e = item.entry
             row.checkbox:Show()
             row.triggerBtn:Hide()
-            row.nameText:SetWidth(310)
+            row.talentBtn:Hide()
+            row.nameText:SetWidth(250)
             row.icon:SetTexture(e.icon or 134400)
             local nameSuffix = (e.selfAura == true) and " |cff88aacc(自身增益)|r" or ""
             row.nameText:SetText(e.name .. nameSuffix)
             local selfAura = e.selfAura == true
-            if selfAura then
-                row.checkbox:SetChecked(NS.IsSelfBuffWatched(e))
-            else
-                row.checkbox:SetChecked(item.watched)
-            end
+            local isChecked = selfAura and NS.IsSelfBuffWatched(e) or item.watched
+            row.checkbox:SetChecked(isChecked)
             row.checkbox:SetEnabled(selfAura or not isAutoMode)
             row.delBtn:Hide()
-            row.statusText:ClearAllPoints()
-            row.statusText:SetPoint("RIGHT", row, "RIGHT", -8, 0)
 
-            if not e.verified then
+            local showRetry = (not selfAura and not e.isTracked and not e.unknown and NS.IsEntryWatched(e))
+            local showTalent = isChecked and (selfAura or not isAutoMode)
+
+            if showRetry then
+                row.delBtn:SetText("重试")
+                row.delBtn:SetScript("OnClick", function()
+                    local result = NS.SyncWatchListToCDM(false, e.cooldownID)
+                    NS.RefreshConfigWindow(result.message)
+                end)
+                row.delBtn:Show()
+            end
+
+            local rightAnchor = row
+            local rightPoint = "RIGHT"
+            local rightOffset = -8
+            if showRetry then
+                rightAnchor = row.delBtn
+                rightPoint = "LEFT"
+                rightOffset = -6
+            end
+
+            if showTalent then
+                local ruleTalent = selfAura and NS.GetSelfBuffTalent(e) or NS.GetWatchSpellTalent(e)
+                local btnText, tipLabel = FormatTalentButtonText(ruleTalent)
+                row.talentBtn:ClearAllPoints()
+                row.talentBtn:SetPoint("RIGHT", rightAnchor, rightPoint, rightOffset, 0)
+                row.talentBtn:SetText(btnText)
+                row.talentBtn._talentLabel = tipLabel
+                row.talentBtn:SetScript("OnClick", function(_, mouseBtn)
+                    local ok, nextKey
+                    if mouseBtn == "RightButton" then
+                        if selfAura then
+                            ok, nextKey = NS.SetSelfBuffTalent(e, "all")
+                        else
+                            ok, nextKey = NS.SetWatchSpellTalent(e, "all")
+                        end
+                    else
+                        if selfAura then
+                            ok, nextKey = NS.CycleSelfBuffTalent(e)
+                        else
+                            ok, nextKey = NS.CycleWatchSpellTalent(e)
+                        end
+                    end
+                    if ok then
+                        NS.RefreshConfigWindow("已将「" .. e.name .. "」生效天赋设为：" .. NS.GetTalentLabel(nextKey))
+                    end
+                end)
+                row.talentBtn:Show()
+                rightAnchor = row.talentBtn
+                rightPoint = "LEFT"
+                rightOffset = -6
+            end
+
+            row.statusText:ClearAllPoints()
+            row.statusText:SetPoint("RIGHT", rightAnchor, rightPoint, rightOffset, 0)
+
+            if showTalent and not NS.IsTalentMatched(selfAura and NS.GetSelfBuffTalent(e) or NS.GetWatchSpellTalent(e)) then
+                row.statusText:SetText("|cff888888非当前天赋 · 已暂停|r")
+            elseif showRetry then
+                row.statusText:SetText("|cffffaa33原生追踪未确认|r")
+            elseif not e.verified then
                 row.statusText:SetText("|cffffaa33当前布局未确认|r")
             elseif e.unknown then
                 row.statusText:SetText("|cffffaa33当前角色不可用|r")
@@ -369,18 +458,6 @@ function NS.RefreshConfigWindow(statusOverride)
                 row.statusText:SetText("|cff44ee66已同步 · 状态条|r")
             else
                 row.statusText:SetText("|cffffaa33未追踪 · 可在常规设置同步|r")
-            end
-
-            if not selfAura and not e.isTracked and not e.unknown and NS.IsEntryWatched(e) then
-                row.statusText:ClearAllPoints()
-                row.statusText:SetPoint("RIGHT", row.delBtn, "LEFT", -6, 0)
-                row.statusText:SetText("|cffffaa33原生追踪未确认|r")
-                row.delBtn:SetText("重试")
-                row.delBtn:SetScript("OnClick", function()
-                    local result = NS.SyncWatchListToCDM(false, e.cooldownID)
-                    NS.RefreshConfigWindow(result.message)
-                end)
-                row.delBtn:Show()
             end
 
             row.checkbox:SetScript("OnClick", function(self)
@@ -407,7 +484,7 @@ function NS.RefreshConfigWindow(statusOverride)
             end)
         elseif item.kind == "selfBuff" then
             row.checkbox:Hide()
-            row.nameText:SetWidth(230)
+            row.nameText:SetWidth(195)
             row.icon:SetTexture(item.icon or 134400)
             local isPresent = (item.trigger == "present")
             local badge = isPresent and " |cff44ee66(存在时)|r" or " |cff44ddff(缺少时)|r"
@@ -422,9 +499,30 @@ function NS.RefreshConfigWindow(statusOverride)
                     NS.RefreshConfigWindow("已将「" .. item.name .. "」切换为" .. modeText)
                 end
             end)
+
+            local btnText, tipLabel = FormatTalentButtonText(item.talent)
+            row.talentBtn:ClearAllPoints()
+            row.talentBtn:SetPoint("RIGHT", row.triggerBtn, "LEFT", -6, 0)
+            row.talentBtn:SetText(btnText)
+            row.talentBtn._talentLabel = tipLabel
+            row.talentBtn:SetScript("OnClick", function(_, mouseBtn)
+                local ok, nextKey
+                if mouseBtn == "RightButton" then
+                    ok, nextKey = NS.SetSelfBuffTalent(item.rawKey, "all")
+                else
+                    ok, nextKey = NS.CycleSelfBuffTalent(item.rawKey)
+                end
+                if ok then
+                    NS.RefreshConfigWindow("已将「" .. item.name .. "」生效天赋设为：" .. NS.GetTalentLabel(nextKey))
+                end
+            end)
+            row.talentBtn:Show()
+
             row.statusText:ClearAllPoints()
-            row.statusText:SetPoint("RIGHT", row.triggerBtn, "LEFT", -8, 0)
-            if item.icon == 134400 then
+            row.statusText:SetPoint("RIGHT", row.talentBtn, "LEFT", -8, 0)
+            if not NS.IsTalentMatched(item.talent) then
+                row.statusText:SetText("|cff888888非当前天赋 · 已暂停|r")
+            elseif item.icon == 134400 then
                 if isPresent then
                     row.icon:SetColorTexture(0.03, 0.20, 0.10, 1)
                 else
@@ -444,15 +542,38 @@ function NS.RefreshConfigWindow(statusOverride)
             -- Unmatched custom watchList entry
             row.checkbox:Show()
             row.triggerBtn:Hide()
-            row.nameText:SetWidth(310)
+            row.nameText:SetWidth(235)
             row.icon:SetTexture(item.icon or 134400)
             row.nameText:SetText(item.name .. " |cff999999(自定义)|r")
             row.checkbox:SetChecked(true)
             row.checkbox:SetEnabled(false)
             row.delBtn:Show()
+
+            local btnText, tipLabel = FormatTalentButtonText(item.talent)
+            row.talentBtn:ClearAllPoints()
+            row.talentBtn:SetPoint("RIGHT", row.delBtn, "LEFT", -6, 0)
+            row.talentBtn:SetText(btnText)
+            row.talentBtn._talentLabel = tipLabel
+            row.talentBtn:SetScript("OnClick", function(_, mouseBtn)
+                local ok, nextKey
+                if mouseBtn == "RightButton" then
+                    ok, nextKey = NS.SetWatchSpellTalent(item.rawKey, "all")
+                else
+                    ok, nextKey = NS.CycleWatchSpellTalent(item.rawKey)
+                end
+                if ok then
+                    NS.RefreshConfigWindow("已将「" .. item.name .. "」生效天赋设为：" .. NS.GetTalentLabel(nextKey))
+                end
+            end)
+            row.talentBtn:Show()
+
             row.statusText:ClearAllPoints()
-            row.statusText:SetPoint("RIGHT", row.delBtn, "LEFT", -6, 0)
-            row.statusText:SetText("|cff999999冷却管理器无此技能|r")
+            row.statusText:SetPoint("RIGHT", row.talentBtn, "LEFT", -6, 0)
+            if not NS.IsTalentMatched(item.talent) then
+                row.statusText:SetText("|cff888888非当前天赋 · 已暂停|r")
+            else
+                row.statusText:SetText("|cff999999冷却管理器无此技能|r")
+            end
             row.delBtn:SetScript("OnClick", function()
                 NS.RemoveWatchSpell(item.rawKey, true)
                 NS.RefreshConfigWindow("已从自定义列表删除: " .. item.rawKey)
@@ -566,7 +687,8 @@ local function CreateConfigWindow()
     CreateSectionHeader(general, "提醒栏使用说明", -322)
     Note(general, -358, "|cff44ddff自身增益|r  无需选择目标。支持按条设置「缺少时（青色发光）」或「存在时（翠绿色发光）」提醒。")
     Note(general, -400, "|cffffcc44目标减益|r  选中可攻击的存活目标后，缺少的减益会以金色图标提醒。")
-    Note(general, -454, "在对应页签中解锁提醒栏，拖动示例图标调整位置，完成后锁定。设置会自动保存。")
+    Note(general, -454, "每条提醒默认「全天赋」通用；点击列表右侧天赋按钮可设为仅特定天赋生效（右键还原全天赋）。")
+    Note(general, -490, "在对应页签中解锁提醒栏，拖动示例图标调整位置，完成后锁定。设置会自动保存。")
 
     CreateSectionHeader(advanced, "目标减益追踪模式", -98)
     Note(advanced, -164, "启用后，目标减益会跟随原生冷却管理器。关闭后可在目标减益页手动勾选技能。")
