@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: ForeverTaintWatch - 插件污染与拦截诊断
+## Notes: Zero-taint diagnostic monitor for ADDON_ACTION_BLOCKED, ADDON_ACTION_FORBIDDEN, LUA_WARNING, Lua errors, event ring buffer, and active issecurevariable taint scanning.
+## Notes-zhCN: 零污染诊断监控插件：实时记录暴雪保护拦截与报错、案发前事件回放、主动扫描 UI 污染与基线对比，支持一键导出诊断报告。
+## Author: ForeverTaintWatch
+## Version: 1.0.0
+## SavedVariables: ForeverTaintWatchDB
+
+Core.lua
+Scanner.lua
+UI.lua
+Minimap.lua

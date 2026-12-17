@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: ForeverRumble - 手柄震动反馈
+## Notes: Native GamePad haptic vibration feedback engine with multi-step patterns, per-event intensity & test buttons for WoW: Forever.
+## Notes-zhCN: 适用于《魔兽世界：无限》的原生手柄震动反馈插件，支持双马达多段波形、按场景独立开关与强度调节、即时试震及跨插件调用接口。
+## Author: ForeverRumble
+## Version: 1.0.0
+## SavedVariables: ForeverRumbleDB
+
+Patterns.lua
+Engine.lua
+Core.lua
+Options.lua
+Minimap.lua
