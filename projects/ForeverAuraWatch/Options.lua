@@ -5,6 +5,7 @@ local controls = {}
 local rowFrames = {}
 local activeList = "general"
 local pendingBuffTrigger = "missing"
+local pendingBuffShowInCombat = true
 local tabs = {}
 local function CurrentLayout()
     return activeList == "selfBuff" and NS.db.buffBar or NS.db
@@ -135,16 +136,37 @@ local function GetOrCreateRow(scrollChild, index)
     row.delBtn = delBtn
 
     local triggerBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    triggerBtn:SetSize(60, 20)
-    triggerBtn:SetPoint("RIGHT", delBtn, "LEFT", -6, 0)
+    triggerBtn:SetSize(56, 20)
+    triggerBtn:SetPoint("RIGHT", delBtn, "LEFT", -4, 0)
     triggerBtn:SetText("缺少时")
     triggerBtn:Hide()
     row.triggerBtn = triggerBtn
 
+    local combatBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+    combatBtn:SetSize(68, 20)
+    combatBtn:SetPoint("RIGHT", triggerBtn, "LEFT", -4, 0)
+    combatBtn:SetText("战中显示")
+    combatBtn:Hide()
+    combatBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("战斗中展示设置", 0.27, 0.87, 1)
+        if self._showInCombat then
+            GameTooltip:AddLine("当前：战斗中正常展示提醒", 0.27, 0.93, 0.4)
+        else
+            GameTooltip:AddLine("当前：进入战斗后隐藏提醒", 1, 0.6, 0.27)
+        end
+        GameTooltip:AddLine("点击切换该增益在战斗中是否展示提示", 0.85, 0.85, 0.85)
+        GameTooltip:Show()
+    end)
+    combatBtn:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+    row.combatBtn = combatBtn
+
     local talentBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-    talentBtn:SetSize(78, 20)
+    talentBtn:SetSize(74, 20)
     talentBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    talentBtn:SetPoint("RIGHT", triggerBtn, "LEFT", -6, 0)
+    talentBtn:SetPoint("RIGHT", combatBtn, "LEFT", -4, 0)
     talentBtn:SetText("全天赋")
     talentBtn:Hide()
     talentBtn:SetScript("OnEnter", function(self)
@@ -261,7 +283,7 @@ local function BuildSelfBuffDisplayItems()
     end
 
     for _, raw in ipairs((NS.db and NS.db.selfBuffList) or {}) do
-        local key, trigger, talent = NS.ExtractBuffSpec(raw)
+        local key, trigger, talent, showInCombat = NS.ExtractBuffSpec(raw)
         if key ~= "" then
             local entry = trackedByKey[key]
             local spellID = tonumber(key)
@@ -275,6 +297,7 @@ local function BuildSelfBuffDisplayItems()
                 rawKey = key,
                 trigger = trigger,
                 talent = talent,
+                showInCombat = showInCombat,
                 name = name,
                 icon = icon,
                 entry = entry,
@@ -339,17 +362,20 @@ function NS.RefreshConfigWindow(statusOverride)
         or (NS.db.mode == "auto" and "目标减益 · 自动追踪模式" or "目标减益 · 手动列表"))
     controls.addBtn:SetText(buff and "添加增益提醒" or "添加并同步")
     controls.addPlaceholder:SetText(buff
-        and "输入自身增益名称或 SpellID（例如：魔甲术、暗影冥思）"
+        and "输入增益名或 SpellID（如：魔甲术）"
         or "输入技能名称或 SpellID（例如：腐蚀术）")
     if buff then
-        controls.addBox:SetWidth(332)
+        controls.addBox:SetWidth(266)
         controls.addTriggerBtn:Show()
         controls.addTriggerBtn:SetText(pendingBuffTrigger == "present" and "|cff44ee66存在时|r" or "|cff44ddff缺少时|r")
+        controls.addCombatBtn:Show()
+        controls.addCombatBtn:SetText(pendingBuffShowInCombat and "|cff44ee66战中显示|r" or "|cffff9944战中隐藏|r")
         controls.addBtn:ClearAllPoints()
-        controls.addBtn:SetPoint("LEFT", controls.addTriggerBtn, "RIGHT", 8, 0)
+        controls.addBtn:SetPoint("LEFT", controls.addCombatBtn, "RIGHT", 10, 0)
     else
         controls.addBox:SetWidth(416)
         controls.addTriggerBtn:Hide()
+        controls.addCombatBtn:Hide()
         controls.addBtn:ClearAllPoints()
         controls.addBtn:SetPoint("LEFT", controls.addBox, "RIGHT", 10, 0)
     end
@@ -376,7 +402,10 @@ function NS.RefreshConfigWindow(statusOverride)
         if item.kind == "catalog" then
             local e = item.entry
             row.checkbox:Show()
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row.checkbox, "RIGHT", 4, 0)
             row.triggerBtn:Hide()
+            row.combatBtn:Hide()
             row.talentBtn:Hide()
             row.nameText:SetWidth(250)
             row.icon:SetTexture(e.icon or 134400)
@@ -484,12 +513,16 @@ function NS.RefreshConfigWindow(statusOverride)
             end)
         elseif item.kind == "selfBuff" then
             row.checkbox:Hide()
-            row.nameText:SetWidth(195)
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "LEFT", 8, 0)
+            row.nameText:SetWidth(175)
             row.icon:SetTexture(item.icon or 134400)
             local isPresent = (item.trigger == "present")
             local badge = isPresent and " |cff44ee66(存在时)|r" or " |cff44ddff(缺少时)|r"
             row.nameText:SetText(item.name .. badge)
             row.delBtn:Show()
+            row.triggerBtn:ClearAllPoints()
+            row.triggerBtn:SetPoint("RIGHT", row.delBtn, "LEFT", -4, 0)
             row.triggerBtn:Show()
             row.triggerBtn:SetText(isPresent and "|cff44ee66存在时|r" or "|cff44ddff缺少时|r")
             row.triggerBtn:SetScript("OnClick", function()
@@ -500,9 +533,22 @@ function NS.RefreshConfigWindow(statusOverride)
                 end
             end)
 
+            row.combatBtn:ClearAllPoints()
+            row.combatBtn:SetPoint("RIGHT", row.triggerBtn, "LEFT", -4, 0)
+            row.combatBtn._showInCombat = item.showInCombat
+            row.combatBtn:SetText(item.showInCombat and "|cff44ee66战中显示|r" or "|cffff9944战中隐藏|r")
+            row.combatBtn:SetScript("OnClick", function()
+                local ok, nextShow = NS.ToggleSelfBuffShowInCombat(item.rawKey)
+                if ok then
+                    local modeText = nextShow and "战斗中显示提示" or "战斗中隐藏提示"
+                    NS.RefreshConfigWindow("已将「" .. item.name .. "」设为" .. modeText)
+                end
+            end)
+            row.combatBtn:Show()
+
             local btnText, tipLabel = FormatTalentButtonText(item.talent)
             row.talentBtn:ClearAllPoints()
-            row.talentBtn:SetPoint("RIGHT", row.triggerBtn, "LEFT", -6, 0)
+            row.talentBtn:SetPoint("RIGHT", row.combatBtn, "LEFT", -4, 0)
             row.talentBtn:SetText(btnText)
             row.talentBtn._talentLabel = tipLabel
             row.talentBtn:SetScript("OnClick", function(_, mouseBtn)
@@ -519,7 +565,7 @@ function NS.RefreshConfigWindow(statusOverride)
             row.talentBtn:Show()
 
             row.statusText:ClearAllPoints()
-            row.statusText:SetPoint("RIGHT", row.talentBtn, "LEFT", -8, 0)
+            row.statusText:SetPoint("RIGHT", row.talentBtn, "LEFT", -6, 0)
             if not NS.IsTalentMatched(item.talent) then
                 row.statusText:SetText("|cff888888非当前天赋 · 已暂停|r")
             elseif item.icon == 134400 then
@@ -528,7 +574,7 @@ function NS.RefreshConfigWindow(statusOverride)
                 else
                     row.icon:SetColorTexture(0.03, 0.16, 0.22, 1)
                 end
-                row.statusText:SetText("|cffffcc66请先获得该增益或改用法术 ID|r")
+                row.statusText:SetText("|cffffcc66需先获得或用法术ID|r")
             elseif item.entry and item.entry.sourceType == "cdm" then
                 row.statusText:SetText("|cff44ee66已同步 · 冷却管理器|r")
             else
@@ -541,7 +587,10 @@ function NS.RefreshConfigWindow(statusOverride)
         else
             -- Unmatched custom watchList entry
             row.checkbox:Show()
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row.checkbox, "RIGHT", 4, 0)
             row.triggerBtn:Hide()
+            row.combatBtn:Hide()
             row.nameText:SetWidth(235)
             row.icon:SetTexture(item.icon or 134400)
             row.nameText:SetText(item.name .. " |cff999999(自定义)|r")
@@ -685,7 +734,7 @@ local function CreateConfigWindow()
     CreateSectionHeader(general, "暴雪冷却管理器", -184)
     Note(general, -250, "自动同步会将支持的技能加入原生冷却管理器。自身增益也可以直接读取玩家光环。")
     CreateSectionHeader(general, "提醒栏使用说明", -322)
-    Note(general, -358, "|cff44ddff自身增益|r  无需选择目标。支持按条设置「缺少时（青色发光）」或「存在时（翠绿色发光）」提醒。")
+    Note(general, -358, "|cff44ddff自身增益|r  无需选择目标。支持按条设置「缺少时（青色发光）」或「存在时（翠绿色发光）」提醒，并可独立设置战斗中显示或隐藏。")
     Note(general, -400, "|cffffcc44目标减益|r  选中可攻击的存活目标后，缺少的减益会以金色图标提醒。")
     Note(general, -454, "每条提醒默认「全天赋」通用；点击列表右侧天赋按钮可设为仅特定天赋生效（右键还原全天赋）。")
     Note(general, -490, "在对应页签中解锁提醒栏，拖动示例图标调整位置，完成后锁定。设置会自动保存。")
@@ -827,8 +876,8 @@ local function CreateConfigWindow()
     end)
 
     local addTriggerBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
-    addTriggerBtn:SetSize(76, 24)
-    addTriggerBtn:SetPoint("LEFT", addBox, "RIGHT", 8, 0)
+    addTriggerBtn:SetSize(64, 24)
+    addTriggerBtn:SetPoint("LEFT", addBox, "RIGHT", 6, 0)
     addTriggerBtn:SetText("|cff44ddff缺少时|r")
     addTriggerBtn:Hide()
     addTriggerBtn:SetScript("OnClick", function()
@@ -839,6 +888,19 @@ local function CreateConfigWindow()
     end)
     controls.addTriggerBtn = addTriggerBtn
 
+    local addCombatBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    addCombatBtn:SetSize(74, 24)
+    addCombatBtn:SetPoint("LEFT", addTriggerBtn, "RIGHT", 6, 0)
+    addCombatBtn:SetText("|cff44ee66战中显示|r")
+    addCombatBtn:Hide()
+    addCombatBtn:SetScript("OnClick", function()
+        pendingBuffShowInCombat = not pendingBuffShowInCombat
+        NS.RefreshConfigWindow(pendingBuffShowInCombat
+            and "新增自身增益默认设为「战斗中显示提示」"
+            or "新增自身增益默认设为「战斗中隐藏提示」")
+    end)
+    controls.addCombatBtn = addCombatBtn
+
     local function SubmitAddBox()
         local txt = (addBox:GetText() or ""):match("^%s*(.-)%s*$")
         if txt == "" then
@@ -846,7 +908,7 @@ local function CreateConfigWindow()
         end
         local added, sync
         if activeList == "selfBuff" then
-            added = NS.AddSelfBuff(txt, false, pendingBuffTrigger)
+            added = NS.AddSelfBuff(txt, false, pendingBuffTrigger, nil, pendingBuffShowInCombat)
         else
             added, sync = NS.AddWatchSpell(txt, false)
         end
@@ -854,8 +916,9 @@ local function CreateConfigWindow()
             addBox:SetText("")
             addBox:ClearFocus()
             local trigLabel = (pendingBuffTrigger == "present") and "存在时" or "缺少时"
+            local combatLabel = pendingBuffShowInCombat and "战中显示" or "战中隐藏"
             local message = activeList == "selfBuff"
-                and ("已添加自身增益提醒（" .. trigLabel .. "）: " .. txt)
+                and ("已添加自身增益提醒（" .. trigLabel .. " · " .. combatLabel .. "）: " .. txt)
                 or (sync and sync.message or ("已加入监控列表 " .. txt))
             NS.RefreshConfigWindow(message)
         else

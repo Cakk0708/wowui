@@ -180,14 +180,19 @@ local function NormalizeTrigger(trigger)
 end
 NS.NormalizeTrigger = NormalizeTrigger
 
+local function NormalizeShowInCombat(showInCombat)
+    return showInCombat ~= false
+end
+NS.NormalizeShowInCombat = NormalizeShowInCombat
+
 local function ExtractBuffSpec(item)
     if type(item) == "table" then
         local key = tostring(item.key or item[1] or ""):match("^%s*(.-)%s*$")
         local talent = (type(item.talent) == "string" and item.talent ~= "") and item.talent or "all"
-        return key, NormalizeTrigger(item.trigger), talent
+        return key, NormalizeTrigger(item.trigger), talent, NormalizeShowInCombat(item.showInCombat)
     end
     local key = tostring(item or ""):match("^%s*(.-)%s*$")
-    return key, "missing", "all"
+    return key, "missing", "all", true
 end
 NS.ExtractBuffSpec = ExtractBuffSpec
 
@@ -206,10 +211,10 @@ local function NormalizeSelfBuffList(list)
     local out = {}
     local seen = {}
     for _, item in ipairs(list or {}) do
-        local key, trigger, talent = ExtractBuffSpec(item)
+        local key, trigger, talent, showInCombat = ExtractBuffSpec(item)
         if key ~= "" and not seen[key] then
             seen[key] = true
-            table.insert(out, { key = key, trigger = trigger, talent = talent })
+            table.insert(out, { key = key, trigger = trigger, talent = talent, showInCombat = showInCombat })
         end
     end
     return out
@@ -751,7 +756,7 @@ function NS.RebuildTrackedEntries()
     -- 2. Build player self-buff list; direct aura checks work without a configured CDM entry.
     local selfBuffList = (NS.db and NS.db.selfBuffList) or {}
     for _, raw in ipairs(selfBuffList) do
-        local key, trigger, talent = ExtractBuffSpec(raw)
+        local key, trigger, talent, showInCombat = ExtractBuffSpec(raw)
         if key ~= "" and NS.IsTalentMatched(talent) then
             local matchedCDM = nil
             for _, entry in ipairs(allDiscovered) do
@@ -766,6 +771,7 @@ function NS.RebuildTrackedEntries()
                     kind = "buff",
                     trigger = trigger,
                     talent = talent,
+                    showInCombat = showInCombat,
                     sourceType = "cdm",
                     rawKey = key,
                     cooldownID = matchedCDM.cooldownID,
@@ -785,6 +791,7 @@ function NS.RebuildTrackedEntries()
                     kind = "buff",
                     trigger = trigger,
                     talent = talent,
+                    showInCombat = showInCombat,
                     sourceType = "direct",
                     rawKey = key,
                     cooldownID = nil,
@@ -1091,8 +1098,8 @@ function NS.IsSelfBuffWatched(entry)
     return MatchesWatchList(entry, NS.db.selfBuffList)
 end
 
--- Add/Remove/Toggle/Talent helpers for player selfBuffList
-function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent)
+-- Add/Remove/Toggle/Talent/Combat helpers for player selfBuffList
+function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, showInCombat)
     if not NS.db or not nameOrID then
         return false
     end
@@ -1102,6 +1109,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent)
     end
     local trig = NormalizeTrigger(trigger)
     local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
+    local showCombat = NormalizeShowInCombat(showInCombat)
 
     for _, existing in ipairs(NS.db.selfBuffList) do
         local existingKey = ExtractBuffSpec(existing)
@@ -1110,7 +1118,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent)
         end
     end
 
-    table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent })
+    table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent, showInCombat = showCombat })
 
     if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
         NS.SyncWatchListToCDM(true)
@@ -1128,9 +1136,9 @@ function NS.SetSelfBuffTrigger(nameOrID, trigger)
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     local trig = NormalizeTrigger(trigger)
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, _, talent = ExtractBuffSpec(item)
+        local key, _, talent, showInCombat = ExtractBuffSpec(item)
         if key == val then
-            NS.db.selfBuffList[i] = { key = key, trigger = trig, talent = talent }
+            NS.db.selfBuffList[i] = { key = key, trigger = trig, talent = talent, showInCombat = showInCombat }
             NS.RebuildTrackedEntries()
             return true, trig
         end
@@ -1144,15 +1152,57 @@ function NS.ToggleSelfBuffTrigger(nameOrID)
     end
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, curTrigger, talent = ExtractBuffSpec(item)
+        local key, curTrigger, talent, showInCombat = ExtractBuffSpec(item)
         if key == val then
             local nextTrigger = (curTrigger == "present") and "missing" or "present"
-            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger, talent = talent }
+            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger, talent = talent, showInCombat = showInCombat }
             NS.RebuildTrackedEntries()
             return true, nextTrigger
         end
     end
     return false
+end
+
+function NS.GetSelfBuffShowInCombat(entryOrKey)
+    if not NS.db or not NS.db.selfBuffList or not entryOrKey then
+        return true
+    end
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    for _, item in ipairs(NS.db.selfBuffList) do
+        local key, _, _, showInCombat = ExtractBuffSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            return showInCombat
+        end
+    end
+    return true
+end
+
+function NS.SetSelfBuffShowInCombat(entryOrKey, showInCombat)
+    if not NS.db or not NS.db.selfBuffList or not entryOrKey then
+        return false
+    end
+    local showCombat = NormalizeShowInCombat(showInCombat)
+    local isEntry = type(entryOrKey) == "table"
+    local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
+    local updated = false
+    for i, item in ipairs(NS.db.selfBuffList) do
+        local key, curTrigger, curTalent = ExtractBuffSpec(item)
+        if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
+            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = curTalent, showInCombat = showCombat }
+            updated = true
+        end
+    end
+    if updated then
+        NS.RebuildTrackedEntries()
+        return true, showCombat
+    end
+    return false
+end
+
+function NS.ToggleSelfBuffShowInCombat(entryOrKey)
+    local cur = NS.GetSelfBuffShowInCombat(entryOrKey)
+    return NS.SetSelfBuffShowInCombat(entryOrKey, not cur)
 end
 
 function NS.GetSelfBuffTalent(entryOrKey)
@@ -1179,9 +1229,9 @@ function NS.SetSelfBuffTalent(entryOrKey, talent)
     local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
     local updated = false
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, curTrigger = ExtractBuffSpec(item)
+        local key, curTrigger, _, showInCombat = ExtractBuffSpec(item)
         if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
-            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = ruleTalent }
+            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = ruleTalent, showInCombat = showInCombat }
             updated = true
         end
     end
@@ -1764,10 +1814,11 @@ function NS.UpdateActiveStates()
     end
 
     -- Collect live CDM item frames if any CDM-backed self-buff or target debuff needs evaluation
+    local inCombat = UnitAffectingCombat("player") and true or false
     local needCDM = checkTarget
     if not needCDM and checkSelf then
         for _, sb in ipairs(NS.trackedSelfBuffs) do
-            if sb.sourceType == "cdm" then
+            if sb.sourceType == "cdm" and not (inCombat and sb.showInCombat == false) then
                 needCDM = true
                 break
             end
@@ -1889,38 +1940,40 @@ function NS.UpdateActiveStates()
     -- 1. Evaluate player self-buffs first (cyan glow when missing, emerald glow when present)
     if checkSelf then
         for _, entry in ipairs(NS.trackedSelfBuffs) do
-            table.insert(displayEntries, entry)
-            local activeVal, isSecret, source = NS.CheckPlayerBuffDirect(entry)
-            local hasFrame = false
-            local suppressed = false
-            if (source == "direct_unavailable" or source == "direct_combat_paused")
-                and entry.sourceType == "cdm" then
-                local cdmState = EvaluateCDMEntry(entry)
-                if cdmState.hasFrame then
-                    activeVal = cdmState.active
-                    isSecret = cdmState.isSecret
-                    source = cdmState.source
-                    hasFrame = true
-                else
-                    -- Avoid false alarms for both missing-mode and present-mode when check cannot run.
+            if not (inCombat and entry.showInCombat == false) then
+                table.insert(displayEntries, entry)
+                local activeVal, isSecret, source = NS.CheckPlayerBuffDirect(entry)
+                local hasFrame = false
+                local suppressed = false
+                if (source == "direct_unavailable" or source == "direct_combat_paused")
+                    and entry.sourceType == "cdm" then
+                    local cdmState = EvaluateCDMEntry(entry)
+                    if cdmState.hasFrame then
+                        activeVal = cdmState.active
+                        isSecret = cdmState.isSecret
+                        source = cdmState.source
+                        hasFrame = true
+                    else
+                        -- Avoid false alarms for both missing-mode and present-mode when check cannot run.
+                        suppressed = true
+                        if source == "direct_unavailable" then
+                            source = "check_unavailable"
+                        end
+                    end
+                elseif source == "direct_unavailable" or source == "direct_combat_paused" then
                     suppressed = true
                     if source == "direct_unavailable" then
                         source = "check_unavailable"
                     end
                 end
-            elseif source == "direct_unavailable" or source == "direct_combat_paused" then
-                suppressed = true
-                if source == "direct_unavailable" then
-                    source = "check_unavailable"
-                end
+                table.insert(states, {
+                    active = activeVal,
+                    isSecret = isSecret,
+                    source = source,
+                    hasFrame = hasFrame,
+                    suppressed = suppressed,
+                })
             end
-            table.insert(states, {
-                active = activeVal,
-                isSecret = isSecret,
-                source = source,
-                hasFrame = hasFrame,
-                suppressed = suppressed,
-            })
         end
     end
 
@@ -2084,17 +2137,17 @@ function NS.PrintDiagnostics()
 
     local buffListSummary = {}
     for _, raw in ipairs(NS.db.selfBuffList or {}) do
-        local key, trig, talent = ExtractBuffSpec(raw)
+        local key, trig, talent, showInCombat = ExtractBuffSpec(raw)
         if key ~= "" then
-            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. "/" .. NS.GetTalentLabel(talent) .. ")")
+            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. "/" .. (showInCombat and "战中显示" or "战中隐藏") .. "/" .. NS.GetTalentLabel(talent) .. ")")
         end
     end
     NS.Print(string.format("[当前自身增益追踪] 启用=%s | 触发=%s | 共 %d 项 (selfBuffList=%s):",
         tostring(NS.db.enableSelfBuffs ~= false), tostring(NS.ShouldCheckSelfBuffs()), #NS.trackedSelfBuffs, table.concat(buffListSummary, ", ")))
     for i, sb in ipairs(NS.trackedSelfBuffs) do
         local activeVal, _, src = NS.CheckPlayerBuffDirect(sb)
-        NS.Print(string.format("  %d. %s (trigger=%s type=%s cdID=%s active=%s src=%s)",
-            i, sb.name, tostring(sb.trigger or "missing"), tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
+        NS.Print(string.format("  %d. %s (trigger=%s combat=%s type=%s cdID=%s active=%s src=%s)",
+            i, sb.name, tostring(sb.trigger or "missing"), tostring(sb.showInCombat ~= false), tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
     end
 
     -- 4. Dump CooldownViewerSettings / DataProvider / LayoutManager sync capability
@@ -2250,6 +2303,7 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
         NS.Print("  /faw addbuff [missing|present] <技能名或ID> - 添加自身增益提醒（默认缺少时，可加 present/存在）")
         NS.Print("  /faw addpresent <技能名或ID> - 添加自身增益“存在时提醒”（如 /faw addpresent 暗影冥思）")
         NS.Print("  /faw removebuff <技能名或ID> - 移除自身增益提醒")
+        NS.Print("  /faw buffcombat <技能名或ID> [on|off] - 设置单个自身增益在战斗中是否展示提示")
         NS.Print("  /faw talent <技能名或ID> [all|current] - 切换规则生效天赋（全天赋/仅当前天赋）")
         NS.Print("  /faw selfbuff - 开启/关闭自身增益提醒")
         NS.Print("  /faw mode list|auto - 切换模式（list=按勾选列表，auto=自动追踪CDM全部目标减益）")
@@ -2313,10 +2367,11 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
             NS.Print("  (空)")
         else
             for i, raw in ipairs(NS.db.selfBuffList) do
-                local key, trig, talent = ExtractBuffSpec(raw)
+                local key, trig, talent, showInCombat = ExtractBuffSpec(raw)
                 local trigLabel = (trig == "present") and "存在时提醒" or "缺少时提醒"
+                local combatLabel = showInCombat and "战中显示" or "战中隐藏"
                 local stateTag = NS.IsTalentMatched(talent) and "生效" or "非当前天赋"
-                NS.Print(string.format("  %d. %s [%s / %s · %s]", i, key, trigLabel, NS.GetTalentLabel(talent), stateTag))
+                NS.Print(string.format("  %d. %s [%s / %s / %s · %s]", i, key, trigLabel, combatLabel, NS.GetTalentLabel(talent), stateTag))
             end
         end
     elseif cmd == "talent" then
@@ -2414,6 +2469,27 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
             NS.Print("已移除自身增益: " .. rest)
         else
             NS.Print("未在自身增益列表中找到: " .. rest)
+        end
+    elseif cmd == "buffcombat" then
+        local first, second = rest:match("^(%S+)%s*(.-)$")
+        local spellKey = (first or ""):match("^%s*(.-)%s*$")
+        local modeArg = (second or ""):match("^%s*(.-)%s*$"):lower()
+        if spellKey == "" then
+            NS.Print("用法: /faw buffcombat <技能名或ID> [on|off]（省略后缀则切换战斗中是否展示）")
+            return
+        end
+        local updated, finalShow
+        if modeArg == "on" or modeArg == "show" or modeArg == "true" or modeArg == "1" or modeArg == "显示" or modeArg == "开启" then
+            updated, finalShow = NS.SetSelfBuffShowInCombat(spellKey, true)
+        elseif modeArg == "off" or modeArg == "hide" or modeArg == "false" or modeArg == "0" or modeArg == "隐藏" or modeArg == "关闭" then
+            updated, finalShow = NS.SetSelfBuffShowInCombat(spellKey, false)
+        else
+            updated, finalShow = NS.ToggleSelfBuffShowInCombat(spellKey)
+        end
+        if updated then
+            NS.Print("已将「" .. spellKey .. "」设为：" .. (finalShow and "战斗中显示提示" or "战斗中隐藏提示"))
+        else
+            NS.Print("未在自身增益列表中找到: " .. spellKey)
         end
     elseif cmd == "selfbuff" then
         NS.db.enableSelfBuffs = not (NS.db.enableSelfBuffs ~= false)
