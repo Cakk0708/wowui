@@ -1659,6 +1659,17 @@ function NS.CheckPlayerBuffDirect(entry)
     local directCheckAvailable = false
     local scanFailed = false
 
+    local candidateSpellIDs = {}
+    if entry.spellID then candidateSpellIDs[entry.spellID] = true end
+    if entry.overrideSpellID then candidateSpellIDs[entry.overrideSpellID] = true end
+    if type(entry.linkedSpellIDs) == "table" then
+        for _, lsid in ipairs(entry.linkedSpellIDs) do
+            if lsid and not IsSecret(lsid) then
+                candidateSpellIDs[lsid] = true
+            end
+        end
+    end
+
     -- 1. Try direct by-name / by-spellID lookup first
     if C_UnitAuras then
         if entry.name and C_UnitAuras.GetAuraDataBySpellName then
@@ -1669,12 +1680,14 @@ function NS.CheckPlayerBuffDirect(entry)
                 return true, false, "direct_name"
             end
         end
-        if entry.spellID and C_UnitAuras.GetPlayerAuraBySpellID then
-            directCheckAvailable = true
-            local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, entry.spellID)
-            if ok and not IsSecret(aura) and type(aura) == "table" then
-                RememberBuffIcon(entry, aura.icon, aura.spellId)
-                return true, false, "direct_id"
+        if C_UnitAuras.GetPlayerAuraBySpellID then
+            for sid in pairs(candidateSpellIDs) do
+                directCheckAvailable = true
+                local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, sid)
+                if ok and not IsSecret(aura) and type(aura) == "table" then
+                    RememberBuffIcon(entry, aura.icon, aura.spellId)
+                    return true, false, "direct_id"
+                end
             end
         end
     end
@@ -1702,7 +1715,7 @@ function NS.CheckPlayerBuffDirect(entry)
                     sawSecret = true
                 else
                     sawReadable = true
-                    if entry.spellID and aSpellID == entry.spellID then
+                    if aSpellID and candidateSpellIDs[aSpellID] then
                         RememberBuffIcon(entry, aura.icon, aSpellID)
                         return true, false, "direct_scan_id"
                     end
@@ -1724,12 +1737,12 @@ function NS.CheckPlayerBuffDirect(entry)
         end
     end
 
-    -- 3. In combat, if Blizzard obfuscates/blocks player auras, avoid false alarms by pausing direct check
+    -- 3. If Blizzard obfuscates/blocks player auras (in combat or out of combat), never report direct_missing
     if inCombat and (sawSecret or not sawReadable) then
         return true, false, "direct_combat_paused"
     end
 
-    if not directCheckAvailable or scanFailed then
+    if sawSecret or not directCheckAvailable or scanFailed then
         return false, false, "direct_unavailable"
     end
 
@@ -1761,8 +1774,23 @@ function NS.UpdateActiveStates()
         end
     end
 
-    local itemByCooldownID = {}
-    local itemBySpellID = {}
+    local itemsByCooldownID = {}
+    local itemsBySpellID = {}
+
+    local function AddMappedItem(map, key, item)
+        if not key then return end
+        local list = map[key]
+        if not list then
+            list = {}
+            map[key] = list
+        end
+        for _, existing in ipairs(list) do
+            if existing == item then
+                return
+            end
+        end
+        table.insert(list, item)
+    end
 
     if needCDM then
         for _, v in ipairs(GetAuraViewers()) do
@@ -1773,10 +1801,10 @@ function NS.UpdateActiveStates()
                 if cdID or spID then
                     HookItemFrame(item)
                     if cdID then
-                        itemByCooldownID[cdID] = item
+                        AddMappedItem(itemsByCooldownID, cdID, item)
                     end
                     if spID then
-                        itemBySpellID[spID] = item
+                        AddMappedItem(itemsBySpellID, spID, item)
                     end
                 end
             end
@@ -1787,17 +1815,68 @@ function NS.UpdateActiveStates()
     local states = {}
 
     local function EvaluateCDMEntry(entry)
-        local item = (entry.cooldownID and itemByCooldownID[entry.cooldownID])
-            or (entry.overrideSpellID and itemBySpellID[entry.overrideSpellID])
-            or (entry.spellID and itemBySpellID[entry.spellID])
-        if item then
+        local candidates = {}
+        local seen = {}
+        local function CollectFrom(list)
+            if not list then return end
+            for _, item in ipairs(list) do
+                if not seen[item] then
+                    seen[item] = true
+                    table.insert(candidates, item)
+                end
+            end
+        end
+
+        if entry.cooldownID then
+            CollectFrom(itemsByCooldownID[entry.cooldownID])
+        end
+        if entry.overrideSpellID then
+            CollectFrom(itemsBySpellID[entry.overrideSpellID])
+        end
+        if entry.spellID then
+            CollectFrom(itemsBySpellID[entry.spellID])
+        end
+        if type(entry.linkedSpellIDs) == "table" then
+            for _, lsid in ipairs(entry.linkedSpellIDs) do
+                if lsid and not IsSecret(lsid) then
+                    CollectFrom(itemsBySpellID[lsid])
+                end
+            end
+        end
+
+        local bestSecret = nil
+        local firstInactive = nil
+        for _, item in ipairs(candidates) do
             local activeVal, isSecret, source = NS.ReadItemActiveState(item)
-            return {
-                active = activeVal,
-                isSecret = isSecret,
-                source = source,
-                hasFrame = true,
-            }
+            if not isSecret and activeVal == true then
+                return {
+                    active = true,
+                    isSecret = false,
+                    source = source,
+                    hasFrame = true,
+                }
+            elseif isSecret and not bestSecret then
+                bestSecret = {
+                    active = activeVal,
+                    isSecret = true,
+                    source = source,
+                    hasFrame = true,
+                }
+            elseif not firstInactive then
+                firstInactive = {
+                    active = false,
+                    isSecret = false,
+                    source = source,
+                    hasFrame = true,
+                }
+            end
+        end
+
+        if bestSecret then
+            return bestSecret
+        end
+        if firstInactive then
+            return firstInactive
         end
         return {
             active = false,
@@ -1861,12 +1940,14 @@ function NS.PrintDiagnostics()
     NS.Print("=== ForeverAuraWatch 诊断报告 ===")
     local _, classToken = UnitClass("player")
     NS.Print(string.format(
-        "职业=%s | 启用=%s | 模式=%s | 仅战斗=%s | 隐藏原生CDM=%s | 战斗中=%s",
+        "职业=%s | 启用=%s | 模式=%s | 仅战斗=%s | 隐藏原生CDM=%s | 锁定(减益/增益)=%s/%s | 战斗中=%s",
         tostring(classToken),
         tostring(NS.db.enabled),
         tostring(NS.db.mode),
         tostring(NS.db.onlyInCombat),
         tostring(NS.db.hideNativeCDM),
+        tostring(NS.db.locked),
+        tostring(NS.db.buffBar and NS.db.buffBar.locked),
         tostring(UnitAffectingCombat("player"))
     ))
     NS.Print(string.format(

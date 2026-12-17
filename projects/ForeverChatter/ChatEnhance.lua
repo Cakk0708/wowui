@@ -2,8 +2,13 @@ local _, NS = ...
 
 local hookedFrames = {}
 local hiddenTracked = {}
+local origEditBoxPoints = {}
+local hookedEditBoxes = {}
+local editBoxToChatFrame = {}
+local editBoxMover = nil
 local urlFilterRegistered = false
 local itemRefHooked = false
+local chatEditHeaderHooked = false
 
 local LINK_HOVER_TYPES = {
     item = true,
@@ -306,25 +311,264 @@ local function HookChatFrameOnce(cf, index)
     end
 end
 
-local function ApplyEditBoxStyle(cf, index, db)
-    local editBox = _G["ChatFrame" .. index .. "EditBox"]
+local function GetChatEditBox(cf, index)
+    if cf and cf.editBox then
+        return cf.editBox
+    end
+    return _G["ChatFrame" .. index .. "EditBox"]
+end
+
+local function GetEffectiveEditBoxPosition(db)
+    if db and db.editBoxPosition then
+        if NS.NormalizeEditBoxPosition then
+            return NS.NormalizeEditBoxPosition(db.editBoxPosition)
+        end
+        return db.editBoxPosition
+    end
+    if db and db.editBoxOnTop then
+        return "top"
+    end
+    return "bottom"
+end
+
+local function SaveOriginalEditBoxPoints(editBox)
+    if origEditBoxPoints[editBox] then
+        return
+    end
+    local pts = {}
+    if editBox.GetNumPoints and editBox.GetPoint then
+        local okNum, num = pcall(editBox.GetNumPoints, editBox)
+        if okNum and type(num) == "number" and num > 0 then
+            for i = 1, num do
+                local okPt, p, rel, rp, x, y = pcall(editBox.GetPoint, editBox, i)
+                if okPt and p then
+                    table.insert(pts, { p, rel, rp, x or 0, y or 0 })
+                end
+            end
+        end
+    end
+    origEditBoxPoints[editBox] = pts
+end
+
+local function ApplyEditBoxAnchor(editBox, cf, db)
+    if not editBox or not editBox.ClearAllPoints or not editBox.SetPoint then
+        return
+    end
+
+    SaveOriginalEditBoxPoints(editBox)
+
+    local pos = GetEffectiveEditBoxPosition(db)
+    if pos == "default" then
+        local saved = origEditBoxPoints[editBox]
+        if saved and #saved > 0 then
+            editBox:ClearAllPoints()
+            for _, pt in ipairs(saved) do
+                editBox:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+            end
+        end
+        return
+    end
+
+    editBox:ClearAllPoints()
+    if pos == "top" then
+        editBox:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -5, 22)
+        editBox:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 5, 22)
+    elseif pos == "free" then
+        local freePos = (db and type(db.editBoxFreePos) == "table") and db.editBoxFreePos or NS.DEFAULTS.editBoxFreePos
+        local width = (cf and cf.GetWidth and cf:GetWidth()) or 420
+        width = math.max(260, math.min(800, math.floor(width + 0.5)))
+        if editBox.SetWidth then
+            editBox:SetWidth(width)
+        end
+        editBox:SetPoint(
+            freePos.point or "CENTER",
+            UIParent,
+            freePos.relPoint or "CENTER",
+            freePos.x or 0,
+            freePos.y or -180
+        )
+    else
+        editBox:SetPoint("TOPLEFT", cf, "BOTTOMLEFT", -5, -2)
+        editBox:SetPoint("TOPRIGHT", cf, "BOTTOMRIGHT", 5, -2)
+    end
+end
+
+local function HookEditBoxOnce(editBox, cf)
     if not editBox then
         return
     end
+    editBoxToChatFrame[editBox] = cf
+    if hookedEditBoxes[editBox] then
+        return
+    end
+    hookedEditBoxes[editBox] = true
+    if editBox.HookScript then
+        editBox:HookScript("OnShow", function(self)
+            local db = NS.db or NS.DEFAULTS
+            if GetEffectiveEditBoxPosition(db) ~= "default" then
+                local owner = editBoxToChatFrame[self] or self.chatFrame or cf
+                if owner then
+                    pcall(ApplyEditBoxAnchor, self, owner, db)
+                end
+            end
+        end)
+    end
+end
+
+local function ApplyEditBoxStyle(cf, index, db)
+    local editBox = GetChatEditBox(cf, index)
+    if not editBox then
+        return
+    end
+
+    HookEditBoxOnce(editBox, cf)
 
     if editBox.SetAltArrowKeyMode then
         editBox:SetAltArrowKeyMode(not db.editBoxAltArrows)
     end
 
-    if editBox.ClearAllPoints and editBox.SetPoint then
-        editBox:ClearAllPoints()
-        if db.editBoxOnTop then
-            editBox:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -5, 22)
-            editBox:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 5, 22)
-        else
-            editBox:SetPoint("TOPLEFT", cf, "BOTTOMLEFT", -5, -2)
-            editBox:SetPoint("TOPRIGHT", cf, "BOTTOMRIGHT", 5, -2)
+    ApplyEditBoxAnchor(editBox, cf, db)
+end
+
+function NS.ApplyEditBoxPositions()
+    local db = NS.db or NS.DEFAULTS
+    NS.ForEachChatFrame(function(cf, index)
+        local ok, err = pcall(ApplyEditBoxStyle, cf, index, db)
+        if not ok then
+            NS.ReportError("ChatFrame" .. index .. " 输入框", err)
         end
+    end)
+end
+
+local function SyncEditBoxMoverPosition()
+    if not editBoxMover then
+        return
+    end
+    local db = NS.db or NS.DEFAULTS
+    local freePos = (db and type(db.editBoxFreePos) == "table") and db.editBoxFreePos or NS.DEFAULTS.editBoxFreePos
+    local activeCf = NS.GetActiveChatFrame and NS.GetActiveChatFrame() or _G["ChatFrame1"]
+    local width = (activeCf and activeCf.GetWidth and activeCf:GetWidth()) or 420
+    width = math.max(260, math.min(800, math.floor(width + 0.5)))
+    editBoxMover:SetSize(width, 32)
+    editBoxMover:ClearAllPoints()
+    editBoxMover:SetPoint(
+        freePos.point or "CENTER",
+        UIParent,
+        freePos.relPoint or "CENTER",
+        freePos.x or 0,
+        freePos.y or -180
+    )
+end
+
+local function EnsureEditBoxMover()
+    if editBoxMover then
+        return editBoxMover
+    end
+    local m = CreateFrame("Frame", "ForeverChatterEditBoxMover", UIParent, "BackdropTemplate")
+    m:SetSize(420, 32)
+    m:SetFrameStrata("DIALOG")
+    m:SetClampedToScreen(true)
+    m:SetMovable(true)
+    m:EnableMouse(true)
+    m:RegisterForDrag("LeftButton")
+    m:SetBackdrop({
+        bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileSize = 16,
+        edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    m:SetBackdropColor(0.06, 0.16, 0.24, 0.9)
+    m:SetBackdropBorderColor(0.3, 0.85, 1.0, 0.95)
+
+    local label = m:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("CENTER", m, "CENTER", 0, 0)
+    label:SetText("|cff44ddff聊天输入框自由定位条|r  左键拖动 · 右键锁定")
+    m.label = label
+
+    m:SetScript("OnDragStart", function(self)
+        if self.StartMoving then
+            self:StartMoving()
+        end
+    end)
+    m:SetScript("OnDragStop", function(self)
+        if self.StopMovingOrSizing then
+            self:StopMovingOrSizing()
+        end
+        if not NS.db then
+            NS.InitDB()
+        end
+        if self.GetPoint then
+            local ok, point, _, relPoint, x, y = pcall(self.GetPoint, self, 1)
+            if ok and point then
+                NS.db.editBoxFreePos = {
+                    point = point,
+                    relPoint = relPoint or point,
+                    x = math.floor((x or 0) + 0.5),
+                    y = math.floor((y or 0) + 0.5),
+                }
+            end
+        end
+        NS.db.editBoxPosition = "free"
+        NS.db.editBoxOnTop = false
+        NS.ApplyEditBoxPositions()
+        if NS.RefreshConfigWindow then
+            NS.RefreshConfigWindow("已保存聊天输入框自由位置。")
+        end
+    end)
+    m:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" then
+            NS.SetEditBoxMoverShown(false)
+        end
+    end)
+
+    m:Hide()
+    editBoxMover = m
+    return m
+end
+
+function NS.IsEditBoxMoverShown()
+    return editBoxMover ~= nil and editBoxMover:IsShown() and true or false
+end
+
+function NS.SetEditBoxMoverShown(shown)
+    if shown then
+        if not NS.db then
+            NS.InitDB()
+        end
+        NS.db.editBoxPosition = "free"
+        NS.db.editBoxOnTop = false
+        local m = EnsureEditBoxMover()
+        SyncEditBoxMoverPosition()
+        m:Show()
+        NS.ApplyEditBoxPositions()
+    elseif editBoxMover then
+        editBoxMover:Hide()
+    end
+    if NS.RefreshConfigWindow then
+        NS.RefreshConfigWindow()
+    end
+end
+
+function NS.ToggleEditBoxMover()
+    NS.SetEditBoxMoverShown(not NS.IsEditBoxMoverShown())
+end
+
+function NS.ResetEditBoxFreePosition()
+    if not NS.db then
+        NS.InitDB()
+    end
+    NS.db.editBoxFreePos = {
+        point = NS.DEFAULTS.editBoxFreePos.point,
+        relPoint = NS.DEFAULTS.editBoxFreePos.relPoint,
+        x = NS.DEFAULTS.editBoxFreePos.x,
+        y = NS.DEFAULTS.editBoxFreePos.y,
+    }
+    SyncEditBoxMoverPosition()
+    NS.ApplyEditBoxPositions()
+    if NS.RefreshConfigWindow then
+        NS.RefreshConfigWindow("已重置聊天输入框自由位置。")
     end
 end
 
@@ -371,7 +615,10 @@ function NS.ApplyChatEnhance()
 
     -- Per-frame settings
     NS.ForEachChatFrame(function(cf, index)
-        HookChatFrameOnce(cf, index)
+        local okHook, errHook = pcall(HookChatFrameOnce, cf, index)
+        if not okHook then
+            NS.ReportError("ChatFrame" .. index .. " 钩子", errHook)
+        end
 
         if cf.SetFading then
             cf:SetFading(not db.disableFading)
@@ -405,8 +652,14 @@ function NS.ApplyChatEnhance()
         local btnFrame = _G["ChatFrame" .. index .. "ButtonFrame"]
         SetTrackedHidden(btnFrame, db.hideButtons)
 
-        ApplyEditBoxStyle(cf, index, db)
-        EnsureCopyButton(cf, index)
+        local ok1, err1 = pcall(ApplyEditBoxStyle, cf, index, db)
+        if not ok1 then
+            NS.ReportError("ChatFrame" .. index .. " 输入框", err1)
+        end
+        local ok2, err2 = pcall(EnsureCopyButton, cf, index)
+        if not ok2 then
+            NS.ReportError("ChatFrame" .. index .. " 复制按钮", err2)
+        end
     end)
 end
 
@@ -414,7 +667,10 @@ function NS.InitChatEnhance()
     if not urlFilterRegistered then
         urlFilterRegistered = true
         for _, evt in ipairs(URL_EVENTS) do
-            NS.AddMessageEventFilter(evt, UrlMessageFilter)
+            local ok, err = pcall(NS.AddMessageEventFilter, evt, UrlMessageFilter)
+            if not ok then
+                NS.ReportError("URL 过滤注册 " .. evt, err)
+            end
         end
     end
 
@@ -428,6 +684,19 @@ function NS.InitChatEnhance()
             local url = safe:match("^fchatterurl:(.+)$")
             if url then
                 NS.OpenUrlCopy(url)
+            end
+        end)
+    end
+
+    if not chatEditHeaderHooked and hooksecurefunc and ChatEdit_UpdateHeader then
+        chatEditHeaderHooked = true
+        hooksecurefunc("ChatEdit_UpdateHeader", function(editBox)
+            local db = NS.db or NS.DEFAULTS
+            if editBox and GetEffectiveEditBoxPosition(db) ~= "default" then
+                local owner = editBoxToChatFrame[editBox] or editBox.chatFrame or _G["ChatFrame1"]
+                if owner then
+                    pcall(ApplyEditBoxAnchor, editBox, owner, db)
+                end
             end
         end)
     end

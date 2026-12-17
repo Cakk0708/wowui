@@ -629,6 +629,31 @@ local function ClearButton(button)
     end
 end
 
+local function FindSlotMacroIndex(key, nameHint)
+    if not (GetMacroInfo and GetNumMacros) then
+        return 0
+    end
+    local charStart = (MAX_ACCOUNT_MACROS or 120) + 1
+    local _, numChar = GetNumMacros()
+    local scanLimit = math.max(MAX_CHARACTER_MACROS or 18, numChar or 0)
+    local legacyIdx = 0
+
+    for idx = charStart, charStart + scanLimit - 1 do
+        local name, _, body = GetMacroInfo(idx)
+        if name then
+            local tag = NS.ExtractMacroTag(body)
+            if key and tag == key then
+                return idx
+            end
+            if legacyIdx == 0 and nameHint and name == nameHint and not tag
+                and type(body) == "string" and body:find("^#showtooltip") then
+                legacyIdx = idx
+            end
+        end
+    end
+    return legacyIdx
+end
+
 local function SyncSlotMacro(button)
     local cfg = button.cfg
     if not cfg or not cfg.macroName then
@@ -646,7 +671,7 @@ local function SyncSlotMacro(button)
         button.macroState = "waiting"
         return false
     end
-    if not (GetMacroIndexByName and CreateMacro and EditMacro and GetMacroInfo and GetNumMacros) then
+    if not (CreateMacro and EditMacro and GetMacroInfo and GetNumMacros) then
         button.macroState = "unavailable"
         return false
     end
@@ -666,7 +691,7 @@ local function SyncSlotMacro(button)
 
     isSyncingMacros = true
     local ok, err = pcall(function()
-        local idx = GetMacroIndexByName(cfg.macroName) or 0
+        local idx = FindSlotMacroIndex(cfg.key, cfg.macroName)
         if idx == 0 then
             local _, numChar = GetNumMacros()
             local maxChar = MAX_CHARACTER_MACROS or 18
@@ -680,7 +705,8 @@ local function SyncSlotMacro(button)
                 end
                 return
             end
-            idx = CreateMacro(cfg.macroName, MACRO_ICON, newBody or "#showtooltip\n", true)
+            local initialBody = newBody or NS.BuildMacroBody(cfg, "none")
+            idx = CreateMacro(cfg.macroName, MACRO_ICON, initialBody, true)
             created = idx and idx > 0
             button.macroIndex = idx
             button.macroState = created and "ok" or "error"
@@ -710,13 +736,15 @@ local function ProcessPendingMacroDeletes()
     if #NS.pendingDeleteMacros == 0 or InCombatLockdown() or not NS.macrosReady then
         return
     end
-    if not (GetMacroIndexByName and DeleteMacro) then
+    if not (GetMacroInfo and GetNumMacros and DeleteMacro) then
         NS.pendingDeleteMacros = {}
         return
     end
     isSyncingMacros = true
-    for _, name in ipairs(NS.pendingDeleteMacros) do
-        local idx = GetMacroIndexByName(name) or 0
+    for _, entry in ipairs(NS.pendingDeleteMacros) do
+        local key = type(entry) == "table" and entry.key or nil
+        local name = type(entry) == "table" and entry.name or entry
+        local idx = FindSlotMacroIndex(key, name)
         if idx > 0 then
             pcall(DeleteMacro, idx)
         end
@@ -969,7 +997,10 @@ function NS.RemoveCustomSlot(id)
         if def.id == id then
             table.remove(NS.db.customSlots, i)
             local key = "custom" .. id
-            NS.pendingDeleteMacros[#NS.pendingDeleteMacros + 1] = NS.db.macroNames[key] or ("FS_自定义" .. id)
+            NS.pendingDeleteMacros[#NS.pendingDeleteMacros + 1] = {
+                key = key,
+                name = NS.db.macroNames[key] or ("FS_自定义" .. id),
+            }
             NS.db.macroNames[key] = nil
             NS.layoutDirty = true
             NS.Refresh()
@@ -1002,6 +1033,8 @@ function NS.MoveCustomSlot(id, delta)
 end
 
 -- Rename the character macro behind slot #slotIndex. Empty text restores the default title.
+-- Duplicate titles (including single-space " " across multiple slots) are allowed because
+-- each slot's macro is tracked by its embedded #FS:<key> body tag.
 function NS.RenameSlotMacro(slotIndex, newName)
     if InCombatLockdown() then
         return false, COMBAT_MSG
@@ -1027,20 +1060,15 @@ function NS.RenameSlotMacro(slotIndex, newName)
     if newName == old then
         return true, nil
     end
-    for _, other in ipairs(NS.slotConfigs) do
-        if other ~= cfg and other.macroName == newName then
-            return false, "与其他栏位的宏标题重复"
+    local oldIdx = FindSlotMacroIndex(cfg.key, old)
+    if oldIdx > 0 and EditMacro then
+        local _, _, existingBody = GetMacroInfo and GetMacroInfo(oldIdx)
+        local taggedBody
+        if existingBody and NS.ExtractMacroTag(existingBody) ~= cfg.key then
+            taggedBody = existingBody:gsub("%s+$", "") .. "\n" .. NS.MacroTag(cfg.key)
         end
-    end
-    local canEdit = GetMacroIndexByName and EditMacro
-    local oldIdx = canEdit and (GetMacroIndexByName(old) or 0) or 0
-    local newIdx = canEdit and (GetMacroIndexByName(newName) or 0) or 0
-    if newIdx > 0 then
-        return false, "已存在同名宏，请换一个标题"
-    end
-    if oldIdx > 0 then
         isSyncingMacros = true
-        local ok = pcall(EditMacro, oldIdx, newName)
+        local ok = pcall(EditMacro, oldIdx, newName, nil, taggedBody)
         isSyncingMacros = false
         if not ok then
             return false, "重命名失败"
@@ -1086,8 +1114,10 @@ function NS.GrabSlotMacro(slotNum)
 
     local button = NS.buttons[idxNum]
     local cfg = NS.slotConfigs[idxNum]
-    local macroIndex = (button and button.macroIndex)
-        or (GetMacroIndexByName and GetMacroIndexByName(cfg.macroName)) or 0
+    local macroIndex = FindSlotMacroIndex(cfg.key, cfg.macroName)
+    if macroIndex == 0 and button and button.macroIndex then
+        macroIndex = button.macroIndex
+    end
     if macroIndex and macroIndex > 0 and PickupMacro then
         local ok = pcall(PickupMacro, macroIndex)
         if ok then

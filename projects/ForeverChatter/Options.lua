@@ -189,6 +189,22 @@ local function SelectTab(idx)
     end
 end
 
+local EDITBOX_POS_MODES = {
+    { key = "bottom", label = "聊天框底部", desc = "聊天框下方（推荐）" },
+    { key = "top", label = "聊天框顶部", desc = "聊天框上方" },
+    { key = "free", label = "自由拖动", desc = "可拖动到屏幕任意位置" },
+    { key = "default", label = "系统默认", desc = "不接管，保留暴雪原始位置" },
+}
+
+local function GetEditBoxPositionLabel(mode)
+    for _, item in ipairs(EDITBOX_POS_MODES) do
+        if item.key == mode then
+            return item.label
+        end
+    end
+    return "聊天框底部"
+end
+
 local function BuildEnhanceTab(panel)
     CreateSectionHeader(panel, "经典聊天增强", -8)
 
@@ -203,11 +219,10 @@ local function BuildEnhanceTab(panel)
         { key = "linkHover", label = "鼠标悬停自动预览装备/法术链接", col = 2, row = 4 },
         { key = "mouseWheelScroll", label = "滚轮翻页（Shift整页 / Ctrl顶底）", col = 1, row = 5 },
         { key = "allowAllResize", label = "解除聊天框最小/最大尺寸限制", col = 2, row = 5 },
-        { key = "editBoxOnTop", label = "聊天输入框置顶显示", col = 1, row = 6 },
-        { key = "editBoxAltArrows", label = "输入框直接用方向键移动光标", col = 2, row = 6 },
-        { key = "stickyChannels", label = "常用频道黏性记忆", col = 1, row = 7 },
-        { key = "copyButton", label = "聊天框右上角显示一键复制按钮", col = 2, row = 7 },
-        { key = "showMinimapButton", label = "显示小地图快捷按钮", col = 1, row = 8 },
+        { key = "editBoxAltArrows", label = "输入框直接用方向键移动光标", col = 1, row = 6 },
+        { key = "stickyChannels", label = "常用频道黏性记忆", col = 2, row = 6 },
+        { key = "copyButton", label = "聊天框右上角显示一键复制按钮", col = 1, row = 7 },
+        { key = "showMinimapButton", label = "显示小地图快捷按钮", col = 2, row = 7 },
     }
 
     for _, item in ipairs(items) do
@@ -221,25 +236,74 @@ local function BuildEnhanceTab(panel)
         widgets["cb_" .. item.key] = cb
     end
 
-    CreateSectionHeader(panel, "字体与历史记录", -254)
+    CreateSectionHeader(panel, "聊天输入框位置", -224)
+
+    for i, mode in ipairs(EDITBOX_POS_MODES) do
+        local btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+        btn:SetSize(158, 24)
+        btn:SetPoint("TOPLEFT", panel, "TOPLEFT", 20 + (i - 1) * 168, -248)
+        btn:SetText(mode.label)
+        btn:SetScript("OnClick", function()
+            if NS.SetEditBoxPosition then
+                NS.SetEditBoxPosition(mode.key)
+            else
+                NS.db.editBoxPosition = mode.key
+                NS.db.editBoxOnTop = (mode.key == "top")
+                NS.ApplyAllSettings()
+            end
+            NS.RefreshConfigWindow("输入框位置已切换为：" .. mode.label)
+        end)
+        widgets["editBoxPosBtn_" .. mode.key] = btn
+    end
+
+    local moverBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    moverBtn:SetSize(158, 24)
+    moverBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -278)
+    moverBtn:SetText("解锁拖动输入框")
+    moverBtn:SetScript("OnClick", function()
+        if NS.ToggleEditBoxMover then
+            NS.ToggleEditBoxMover()
+        end
+    end)
+    widgets.btn_editBoxMover = moverBtn
+
+    local resetPosBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    resetPosBtn:SetSize(130, 24)
+    resetPosBtn:SetPoint("LEFT", moverBtn, "RIGHT", 10, 0)
+    resetPosBtn:SetText("重置自由位置")
+    resetPosBtn:SetScript("OnClick", function()
+        if NS.ResetEditBoxFreePosition then
+            NS.ResetEditBoxFreePosition()
+        end
+    end)
+    widgets.btn_editBoxResetPos = resetPosBtn
+
+    local posHint = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    posHint:SetPoint("LEFT", resetPosBtn, "RIGHT", 12, 0)
+    posHint:SetPoint("RIGHT", panel, "RIGHT", -20, 0)
+    posHint:SetJustifyH("LEFT")
+    posHint:SetText("")
+    widgets.editBoxPosHint = posHint
+
+    CreateSectionHeader(panel, "字体与历史记录", -314)
 
     local fontSlider = CreateSlider(panel, "聊天字号 (10 ~ 28)", 10, 28, 1, 315, function(val)
         NS.db.fontSize = val
         NS.ApplyAllSettings()
     end)
-    fontSlider:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -284)
+    fontSlider:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -342)
     widgets.slider_fontSize = fontSlider
 
     local linesSlider = CreateSlider(panel, "历史消息缓存行数 (128 ~ 2000)", 128, 2000, 64, 315, function(val)
         NS.db.scrollbackLines = val
         NS.ApplyAllSettings()
     end)
-    linesSlider:SetPoint("TOPLEFT", panel, "TOPLEFT", 365, -284)
+    linesSlider:SetPoint("TOPLEFT", panel, "TOPLEFT", 365, -342)
     widgets.slider_scrollbackLines = linesSlider
 
     local copyNowBtn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     copyNowBtn:SetSize(160, 24)
-    copyNowBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -346)
+    copyNowBtn:SetPoint("TOPLEFT", panel, "TOPLEFT", 20, -396)
     copyNowBtn:SetText("立即复制当前聊天")
     copyNowBtn:SetScript("OnClick", function()
         if NS.OpenCopyChat then
@@ -252,6 +316,9 @@ local function BuildEnhanceTab(panel)
     resetBtn:SetPoint("LEFT", copyNowBtn, "RIGHT", 12, 0)
     resetBtn:SetText("恢复全部默认设置")
     resetBtn:SetScript("OnClick", function()
+        if NS.SetEditBoxMoverShown then
+            NS.SetEditBoxMoverShown(false)
+        end
         NS.ResetDB()
         NS.RefreshConfigWindow("已恢复默认设置。")
     end)
@@ -614,6 +681,40 @@ function NS.RefreshConfigWindow(statusOverride)
     if widgets.slider_gamepadZoomFontSize then widgets.slider_gamepadZoomFontSize:SetValueSilent(db.gamepadZoomFontSize or 18) end
     if widgets.slider_gamepadScrollStep then widgets.slider_gamepadScrollStep:SetValueSilent(db.gamepadScrollStep or 3) end
     if widgets.slider_gamepadPageStep then widgets.slider_gamepadPageStep:SetValueSilent(db.gamepadPageStep or 10) end
+
+    local curPos = NS.NormalizeEditBoxPosition and NS.NormalizeEditBoxPosition(db.editBoxPosition) or (db.editBoxPosition or "bottom")
+    for _, mode in ipairs(EDITBOX_POS_MODES) do
+        local btn = widgets["editBoxPosBtn_" .. mode.key]
+        if btn then
+            if mode.key == curPos then
+                btn:Disable()
+            else
+                btn:Enable()
+            end
+        end
+    end
+
+    local moverShown = NS.IsEditBoxMoverShown and NS.IsEditBoxMoverShown() or false
+    if widgets.btn_editBoxMover then
+        widgets.btn_editBoxMover:SetText(moverShown and "锁定输入框位置" or "解锁拖动输入框")
+    end
+    if widgets.btn_editBoxResetPos then
+        if curPos == "free" then
+            widgets.btn_editBoxResetPos:Enable()
+        else
+            widgets.btn_editBoxResetPos:Disable()
+        end
+    end
+    if widgets.editBoxPosHint then
+        if moverShown then
+            widgets.editBoxPosHint:SetText("|cff44ff88已解锁：拖动定位条调整位置，右键或点锁定保存|r")
+        elseif curPos == "free" then
+            local fp = db.editBoxFreePos or NS.DEFAULTS.editBoxFreePos
+            widgets.editBoxPosHint:SetText(string.format("当前：|cff44ddff自由拖动|r（X:%d, Y:%d）", fp.x or 0, fp.y or -180))
+        else
+            widgets.editBoxPosHint:SetText("当前：|cff44ddff" .. GetEditBoxPositionLabel(curPos) .. "|r")
+        end
+    end
 
     if activeTab == 3 then
         RefreshManagedList()

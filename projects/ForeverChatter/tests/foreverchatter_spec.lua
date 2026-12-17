@@ -140,6 +140,7 @@ local function MakeMockFrame(frameType, name, parent)
         _value = 0,
         _text = "",
         _enabled = true,
+        _points = {},
     }
     if name then _G[name] = f end
     function f:SetSize(w, h) self._width, self._height = w, h end
@@ -149,8 +150,17 @@ local function MakeMockFrame(frameType, name, parent)
     function f:GetHeight() return self._height end
     function f:GetCenter() return 600, 600 end
     function f:GetEffectiveScale() return 1 end
-    function f:SetPoint() end
-    function f:ClearAllPoints() end
+    function f:SetPoint(point, rel, relPoint, x, y)
+        table.insert(self._points, { point, rel, relPoint, x or 0, y or 0 })
+    end
+    function f:ClearAllPoints() self._points = {} end
+    function f:GetNumPoints() return #self._points end
+    function f:GetPoint(idx)
+        local pt = self._points[idx]
+        if pt then
+            return pt[1], pt[2], pt[3], pt[4], pt[5]
+        end
+    end
     function f:SetFrameStrata() end
     function f:SetFrameLevel() end
     function f:SetClampedToScreen() end
@@ -311,6 +321,27 @@ assertEq(secretOut, SECRET_SENTINEL, "FormatChatMessage safely passes through se
 local urlOut, urlChanged = NS.HighlightUrls("来看攻略 https://example.com/wow-forever 很详细")
 assertTrue(urlChanged, "HighlightUrls detects https URL")
 assertTrue(urlOut:find("|Hfchatterurl:https://example.com/wow%-forever|h") ~= nil, "HighlightUrls wraps URL hyperlink")
+
+-- ===== 1b. Configurable EditBox Position Tests =====
+assertEq(NS.db.editBoxPosition, "bottom", "Default editBoxPosition is bottom")
+assertEq(ChatFrame1EditBox._points[1][1], "TOPLEFT", "Bottom mode anchors editBox TOPLEFT")
+assertEq(ChatFrame1EditBox._points[1][3], "BOTTOMLEFT", "Bottom mode anchors editBox to ChatFrame BOTTOMLEFT")
+
+NS.SetEditBoxPosition("top")
+assertEq(NS.db.editBoxPosition, "top", "SetEditBoxPosition switches to top")
+assertEq(NS.db.editBoxOnTop, true, "Legacy editBoxOnTop stays synced on top")
+assertEq(ChatFrame1EditBox._points[1][1], "BOTTOMLEFT", "Top mode anchors editBox BOTTOMLEFT")
+assertEq(ChatFrame1EditBox._points[1][3], "TOPLEFT", "Top mode anchors editBox to ChatFrame TOPLEFT")
+
+NS.SetEditBoxPosition("free")
+assertEq(NS.db.editBoxPosition, "free", "SetEditBoxPosition switches to free")
+assertEq(NS.db.editBoxOnTop, false, "Legacy editBoxOnTop is false in free mode")
+assertEq(ChatFrame1EditBox._points[1][2], UIParent, "Free mode anchors editBox to UIParent")
+
+NS.SetEditBoxMoverShown(true)
+assertTrue(NS.IsEditBoxMoverShown(), "EditBox mover shows when unlocked")
+NS.SetEditBoxPosition("bottom")
+assertEq(NS.IsEditBoxMoverShown(), false, "Switching away from free hides mover")
 
 -- ===== 2. CopyChat Tests =====
 local stripped = NS.StripEscapeCodes("|cff8899aa[12:34] |r|Hplayer:张三|h[张三]|h: 出了 |cffa335ee|Hitem:19019|h[逐风者的祝福之剑]|h|r")

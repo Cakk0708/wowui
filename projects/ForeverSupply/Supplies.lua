@@ -290,9 +290,29 @@ function NS.BuildSlotList(presets, usePreset, customSlots, maxSlots, macroNames)
     return out
 end
 
+-- Per-slot comment tag embedded in macro bodies so slots stay uniquely identifiable
+-- even when multiple macros share the same title (e.g. " " to hide action-bar text).
+function NS.MacroTag(key)
+    return "#FS:" .. tostring(key)
+end
+
+function NS.ExtractMacroTag(body)
+    if type(body) ~= "string" then
+        return nil
+    end
+    for line in body:gmatch("[^\r\n]+") do
+        local tag = line:match("^#FS:(.+)$")
+        if tag then
+            return tag
+        end
+    end
+    return nil
+end
+
 -- Build the Blizzard macro body for a resolved slot action.
 -- Returns nil when kind == "pending" so an existing macro keeps its last valid body until item data arrives.
 function NS.BuildMacroBody(cfg, kind, id, spellSpec)
+    local body
     if kind == "item" and id then
         local useLine
         if cfg and cfg.useMacroTemplate then
@@ -300,11 +320,16 @@ function NS.BuildMacroBody(cfg, kind, id, spellSpec)
         else
             useLine = "/use item:" .. tostring(id)
         end
-        return "#showtooltip item:" .. tostring(id) .. "\n" .. useLine
+        body = "#showtooltip item:" .. tostring(id) .. "\n" .. useLine
     elseif kind == "spell" and spellSpec and spellSpec ~= "" then
-        return "#showtooltip " .. spellSpec .. "\n/cast " .. spellSpec
+        body = "#showtooltip " .. spellSpec .. "\n/cast " .. spellSpec
     elseif kind == "pending" then
         return nil
+    else
+        body = "#showtooltip"
     end
-    return "#showtooltip\n"
+    if cfg and cfg.key then
+        return body .. "\n" .. NS.MacroTag(cfg.key)
+    end
+    return body == "#showtooltip" and "#showtooltip\n" or body
 end
