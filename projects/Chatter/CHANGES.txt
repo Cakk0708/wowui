@@ -1,0 +1,82 @@
+tag 34a177ecbe1684c3546c5b4a1cb48b48c50bf035 1.7.5
+Author:	Benjamin Staneck <staneck@gmail.com>
+Date:	Sat Aug 24 23:07:19 2024 +0200
+
+commit 6bbc40b24be1d1563808e4b34a31190297c54f67
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 21:31:52 2024 +0200
+
+    Fix lint
+
+commit 9e5c1818fb2885ba9da1b0fbd9f0de1b7ab190e0
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 21:25:31 2024 +0200
+
+    fix all resize module
+
+commit b7ad7f56b50315850a0497224d8ae552f62b37da
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 21:25:11 2024 +0200
+
+    remove more remnants of blizz options
+
+commit 8a13be10a4541a565efee84f05c6697a365f7840
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 04:02:16 2024 +0200
+
+    clean up click invite module
+
+commit 99ed6a56b8cd1ec0e9575fce3868d6176aed40dd
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 04:01:55 2024 +0200
+
+    clean up player names module
+
+commit 83b97af1da975de0ee59d9ff792112bffdcb5112
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 02:03:41 2024 +0200
+
+    Fix editbox module
+
+commit f3cab2d18a02d7d702a0baeef0b17e25849e3b49
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 02:03:05 2024 +0200
+
+    Fix chat font module
+
+commit 26e5a199d90d46db2756b0777478588751bec9ac
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 02:02:40 2024 +0200
+
+    Fix auto popup module
+
+commit b8ca087a4f12464daf4dda618137ca57ae79ea5d
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 01:06:03 2024 +0200
+
+    Fix tiny chat module
+
+commit 4937750a8da7fbf003807817dce10c1d19e4a4f3
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 01:03:32 2024 +0200
+
+    Fix it for real
+
+commit aedd452efc80dd63b79c52d4812080d8fee16e10
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 01:01:45 2024 +0200
+
+    Fix build
+
+commit 11c3677ffd73bbcbae17bffb50bb69051e2cd8c5
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 00:54:26 2024 +0200
+
+    Fix settings opening
+
+commit b80079b57a4ccb328eec0b88dc7bca4257518125
+Author: Benjamin Staneck <staneck@gmail.com>
+Date:   Sat Aug 24 00:54:10 2024 +0200
+
+    Fix copychat module
+
