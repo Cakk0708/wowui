@@ -29,6 +29,46 @@ StaticPopupDialogs["FOREVERGRIND_CONFIRM_RESET"] = {
     preferredIndex = 3,
 }
 
+-- StaticPopup for stale session reset prompt when gaining XP after a long gap
+StaticPopupDialogs["FOREVERGRIND_STALE_SESSION"] = {
+    text = "距离上次获取经验已过去 %s。\n当前仍保留旧统计（%s），是否清除旧数据并从本次击杀重新开始？",
+    button1 = "清除并重新开始",
+    button2 = "保留旧数据",
+    OnAccept = function()
+        if NS.AcceptStaleSessionReset then
+            NS.AcceptStaleSessionReset()
+        end
+    end,
+    OnCancel = function()
+        if NS.DismissStaleSessionReset then
+            NS.DismissStaleSessionReset()
+        end
+    end,
+    OnHide = function()
+        if NS.DismissStaleSessionReset then
+            NS.DismissStaleSessionReset()
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+function NS.ShowStaleSessionPrompt(gapSeconds, oldKills, oldXP)
+    local gapText = NS.FormatGapDuration and NS.FormatGapDuration(gapSeconds) or "较长时间"
+    local summary = string.format("%s 击杀 / +%s XP", NS.FormatNumber(oldKills), NS.FormatCompactNumber(oldXP))
+    if StaticPopup_Show then
+        StaticPopup_Show("FOREVERGRIND_STALE_SESSION", gapText, summary)
+    end
+end
+
+function NS.HideStaleSessionPrompt()
+    if StaticPopup_Visible and StaticPopup_Hide and StaticPopup_Visible("FOREVERGRIND_STALE_SESSION") then
+        StaticPopup_Hide("FOREVERGRIND_STALE_SESSION")
+    end
+end
+
 local function RequestResetSession()
     if NS.db and NS.db.confirmReset and not IsShiftKeyDown() then
         StaticPopup_Show("FOREVERGRIND_CONFIRM_RESET")
@@ -112,7 +152,7 @@ function NS.ApplyHUDAppearance()
     hudFrame:SetScale(db.scale or 1.0)
     hudFrame:SetBackdropColor(0.05, 0.07, 0.10, db.bgAlpha or 0.85)
 
-    local shouldShow = db.enabled and db.shown
+    local shouldShow = NS.ShouldShowHUD and NS.ShouldShowHUD() or (db.enabled and db.shown)
     hudFrame:SetShown(shouldShow)
 
     if db.miniMode then

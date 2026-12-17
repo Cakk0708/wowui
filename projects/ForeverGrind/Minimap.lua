@@ -106,7 +106,11 @@ local function CreateMinimapButton()
             else
                 local show = not NS.db.shown
                 NS.SetOption("shown", show)
-                NS.Print(show and "已显示刷怪统计 HUD" or "已隐藏刷怪统计 HUD")
+                if show and NS.IsHiddenByInstance and NS.IsHiddenByInstance() then
+                    NS.Print("已开启刷怪统计 HUD（当前处于副本内，离开副本后将自动显示）")
+                else
+                    NS.Print(show and "已显示刷怪统计 HUD" or "已隐藏刷怪统计 HUD")
+                end
             end
         end
     end)

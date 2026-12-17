@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: ForeverPadBag - 手柄背包助手
+## Notes: GamePad-first combined bag addon for World of Warcraft: Forever. Eliminates redundant bag-info slots, remembers cursor focus, and adds global one-key sort, sell junk, and category navigation.
+## Notes-zhCN: 专为手柄优化的一体化背包插件。去除多余的背包信息格，支持智能光标记忆、任意位置按 Y 一键整理、一键卖垃圾与分类快捷导航。
+## Author: ForeverPadBag
+## Version: 1.0.0
+## SavedVariablesPerCharacter: ForeverPadBagDB
+
+Core.lua
+BagData.lua
+BagFrame.lua
+GamepadNav.lua
+Options.lua
+Minimap.lua

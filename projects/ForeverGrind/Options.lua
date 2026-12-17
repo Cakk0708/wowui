@@ -108,7 +108,7 @@ local function CreateConfigWindow()
     end
 
     local f = CreateFrame("Frame", "ForeverGrindConfigFrame", UIParent, "BackdropTemplate")
-    f:SetSize(700, 538)
+    f:SetSize(700, 564)
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
     f:SetFrameStrata("DIALOG")
     f:SetClampedToScreen(true)
@@ -150,7 +150,7 @@ local function CreateConfigWindow()
         local cb = CreateCheckbox(f, label, function(checked)
             NS.SetOption(key, checked)
             local note = customStatus and customStatus(checked) or nil
-            if (key == "hideQuestTracker" or key == "shown" or key == "enabled") and InCombatLockdown and InCombatLockdown() then
+            if (key == "hideQuestTracker" or key == "shown" or key == "enabled" or key == "hideInInstance") and InCombatLockdown and InCombatLockdown() then
                 note = "战斗中：系统任务追踪栏将在脱战后自动同步"
             end
             NS.RefreshConfigWindow(note)
@@ -172,17 +172,23 @@ local function CreateConfigWindow()
         end
         return v and "已开启：白色以上物品优先采用 Auctionator 拍卖价" or "已关闭：统一采用 NPC 卖店价估值"
     end)
+    f.cbStalePrompt = BindCheckbox("staleResetPrompt", "长时间未获经验后再次获经验时弹窗提示清除旧数据", 20, 7, function(v)
+        return v and "已开启：距上次获经验超过阈值后再次杀怪将弹窗提示清除" or "已关闭：不再提示清除旧刷怪数据"
+    end)
 
     f.cbShown = BindCheckbox("shown", "显示主 HUD 悬浮窗", 380, 1)
     f.cbLocked = BindCheckbox("locked", "锁定 HUD 窗口位置（防误拖）", 380, 2)
     f.cbFade = BindCheckbox("fadeOnLeave", "鼠标离开 HUD 时自动淡化透明度", 380, 3)
     f.cbMinimap = BindCheckbox("showMinimapButton", "显示小地图快捷图标", 380, 4)
     f.cbConfirmReset = BindCheckbox("confirmReset", "点击重置按钮前弹出二次确认", 380, 5)
+    f.cbHideInInstance = BindCheckbox("hideInInstance", "在副本内自动隐藏插件（离开后自动恢复）", 380, 6, function(v)
+        return v and "已开启：进入副本时自动隐藏 HUD 并恢复任务栏" or "已关闭：副本内继续显示刷怪统计"
+    end)
 
     ----------------------------------------------------------------------------
     -- Section 2: Estimate Mode
     ----------------------------------------------------------------------------
-    CreateSectionHeader(f, "单怪经验估算基准", -234)
+    CreateSectionHeader(f, "单怪经验估算基准", -260)
 
     local function SelectEstimateMode(modeKey)
         NS.SetOption("estimateMode", modeKey)
@@ -190,60 +196,67 @@ local function CreateConfigWindow()
     end
 
     f.modeRecent = CreateModeRadio(f, "最近 10 只滑动平均（推荐，换怪区响应快且平滑）", "recent", SelectEstimateMode)
-    f.modeRecent:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -258)
+    f.modeRecent:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -284)
 
     f.modeSession = CreateModeRadio(f, "本次会话总平均", "session", SelectEstimateMode)
-    f.modeSession:SetPoint("TOPLEFT", f, "TOPLEFT", 380, -258)
+    f.modeSession:SetPoint("TOPLEFT", f, "TOPLEFT", 380, -284)
 
     f.modeLast = CreateModeRadio(f, "最近 1 只怪物经验", "last", SelectEstimateMode)
-    f.modeLast:SetPoint("TOPLEFT", f, "TOPLEFT", 525, -258)
+    f.modeLast:SetPoint("TOPLEFT", f, "TOPLEFT", 525, -284)
 
     ----------------------------------------------------------------------------
     -- Section 3: Appearance & Threshold Sliders
     ----------------------------------------------------------------------------
-    CreateSectionHeader(f, "外观与阈值参数", -294)
+    CreateSectionHeader(f, "外观与阈值参数", -320)
 
     f.sliderScale = CreateSlider(f, "HUD 缩放比例", 75, 140, 5, 315, function(v)
         return tostring(v) .. "%"
     end, function(v)
         NS.SetOption("scale", v / 100)
     end)
-    f.sliderScale:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -318)
+    f.sliderScale:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -344)
 
     f.sliderAlpha = CreateSlider(f, "HUD 背景透明度", 30, 100, 5, 315, function(v)
         return tostring(v) .. "%"
     end, function(v)
         NS.SetOption("bgAlpha", v / 100)
     end)
-    f.sliderAlpha:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -318)
+    f.sliderAlpha:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -344)
 
     f.sliderIdle = CreateSlider(f, "空闲自动暂停阈值", 1, 10, 1, 315, function(v)
         return tostring(v) .. " 分钟"
     end, function(v)
         NS.SetOption("autoPauseMinutes", v)
     end)
-    f.sliderIdle:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -364)
+    f.sliderIdle:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -390)
 
     f.sliderQuality = CreateSlider(f, "掉落抽屉最低显示品质", 0, 3, 1, 315, function(v)
         return QUALITY_LABELS[v] or tostring(v)
     end, function(v)
         NS.SetOption("minLootQuality", v)
     end)
-    f.sliderQuality:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -364)
+    f.sliderQuality:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -390)
 
     f.sliderWidth = CreateSlider(f, "HUD 宽度", 220, 600, 10, 315, function(v)
         return tostring(v)
     end, function(v)
         NS.SetOption("width", v)
     end)
-    f.sliderWidth:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -410)
+    f.sliderWidth:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -436)
+
+    f.sliderStaleReset = CreateSlider(f, "旧数据过期重置提示阈值", 10, 180, 10, 315, function(v)
+        return tostring(v) .. " 分钟"
+    end, function(v)
+        NS.SetOption("staleResetMinutes", v)
+    end)
+    f.sliderStaleReset:SetPoint("TOPLEFT", f, "TOPLEFT", 365, -436)
 
     ----------------------------------------------------------------------------
     -- Quick Action Button Row (4 x 158px)
     ----------------------------------------------------------------------------
     local btnMini = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
     btnMini:SetSize(158, 24)
-    btnMini:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -460)
+    btnMini:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -486)
     btnMini:SetText("切换迷你 / 标准模式")
     btnMini:SetScript("OnClick", function()
         NS.SetOption("miniMode", not NS.db.miniMode)
@@ -336,11 +349,13 @@ function NS.RefreshConfigWindow(statusOverride)
         configFrame.cbAuctionator.label:SetText("优先使用 Auctionator 拍卖行估值 |cff8899aa(未检测到 Auctionator)|r")
     end
 
+    configFrame.cbStalePrompt:SetChecked(db.staleResetPrompt and true or false)
     configFrame.cbShown:SetChecked(db.shown and true or false)
     configFrame.cbLocked:SetChecked(db.locked and true or false)
     configFrame.cbFade:SetChecked(db.fadeOnLeave and true or false)
     configFrame.cbMinimap:SetChecked(db.showMinimapButton and true or false)
     configFrame.cbConfirmReset:SetChecked(db.confirmReset and true or false)
+    configFrame.cbHideInInstance:SetChecked(db.hideInInstance and true or false)
 
     local mode = db.estimateMode or "recent"
     configFrame.modeRecent:SetChecked(mode == "recent")
@@ -352,17 +367,25 @@ function NS.RefreshConfigWindow(statusOverride)
     configFrame.sliderAlpha:SetValueSilent(math.floor((db.bgAlpha or 0.85) * 100 + 0.5))
     configFrame.sliderIdle:SetValueSilent(db.autoPauseMinutes or 3)
     configFrame.sliderQuality:SetValueSilent(db.minLootQuality or 0)
+    configFrame.sliderStaleReset:SetValueSilent(db.staleResetMinutes or 30)
 
     if statusOverride then
         configFrame.statusText:SetText("|cff66ddaa" .. statusOverride .. "|r")
     else
         local m = NS.GetMetrics()
-        local questState = (db.enabled and db.shown and db.hideQuestTracker) and "已隐藏系统任务栏" or "系统任务栏正常"
+        local stateNote
+        if NS.IsHiddenByInstance and NS.IsHiddenByInstance() then
+            stateNote = "副本内已自动隐藏"
+        elseif NS.ShouldShowHUD and NS.ShouldShowHUD() and db.hideQuestTracker then
+            stateNote = "已隐藏系统任务栏"
+        else
+            stateNote = "系统任务栏正常"
+        end
         configFrame.statusText:SetText(string.format(
             "|cff99b8cc击杀 %d 只 · 累计 +%s XP · %s|r",
             m.totalKills,
             NS.FormatCompactNumber(m.totalXP),
-            questState
+            stateNote
         ))
     end
 end

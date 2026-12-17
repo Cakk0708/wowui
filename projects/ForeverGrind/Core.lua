@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.1.1"
+NS.VERSION = "1.2.0"
 
 NS.DEFAULTS = {
     enabled = true,
@@ -14,9 +14,12 @@ NS.DEFAULTS = {
     autoStart = true,
     autoPause = true,
     autoPauseMinutes = 3,
+    staleResetPrompt = true,
+    staleResetMinutes = 30,
     includeVendorValue = true,
     useAuctionatorPrice = true,
     hideQuestTracker = true,
+    hideInInstance = true,
     estimateMode = "recent", -- "recent" | "session" | "last"
     recentWindow = 10,
     minLootQuality = 0, -- 0=Poor, 1=Common, 2=Uncommon, 3=Rare
@@ -43,6 +46,7 @@ local function CreateEmptySession()
         mobs = {},
         moneyCopper = 0,
         loot = {},
+        lastXPTime = 0,
     }
 end
 
@@ -51,6 +55,16 @@ local MAX_RECENT_HISTORY = 30
 -- Runtime-only session timestamps (not persisted across reloads)
 local lastTickTime = nil
 local lastActivityTime = nil
+
+-- Stale session prompt state (runtime-only)
+local stalePromptPending = false
+local staleBuffer = nil
+
+-- Disenchant tracking state (runtime-only)
+local DISENCHANT_SPELL_ID = 13262
+local disenchantCasting = false
+local disenchantSnapshot = nil
+local disenchantPending = nil
 
 -- Quest tracker mutual-exclusion state
 local trackerHooked = false
@@ -90,6 +104,29 @@ local function SafeGetItemInfo(itemRef)
         return GetItemInfo(itemRef)
     end
     return nil
+end
+
+local function SafeGetContainerNumSlots(bag)
+    if C_Container and C_Container.GetContainerNumSlots then
+        return C_Container.GetContainerNumSlots(bag) or 0
+    elseif GetContainerNumSlots then
+        return GetContainerNumSlots(bag) or 0
+    end
+    return 0
+end
+
+local function SafeGetContainerItemInfo(bag, slot)
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if info then
+            return info.itemID, info.stackCount or 1, info.isLocked and true or false
+        end
+        return nil, 0, false
+    elseif GetContainerItemInfo then
+        local _, itemCount, locked, _, _, _, _, _, _, itemID = GetContainerItemInfo(bag, slot)
+        return itemID, itemCount or 1, locked and true or false
+    end
+    return nil, 0, false
 end
 
 function NS.FormatNumber(n)
@@ -140,6 +177,19 @@ function NS.FormatShortTTL(seconds)
         return string.format("%d分钟", m)
     end
     return "<1分钟"
+end
+
+function NS.FormatGapDuration(seconds)
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+    local d = math.floor(seconds / 86400)
+    local h = math.floor((seconds % 86400) / 3600)
+    local m = math.floor((seconds % 3600) / 60)
+    if d > 0 then
+        return h > 0 and string.format("%d天%d小时", d, h) or string.format("%d天", d)
+    elseif h > 0 then
+        return m > 0 and string.format("%d小时%d分钟", h, m) or string.format("%d小时", h)
+    end
+    return string.format("%d分钟", math.max(1, m))
 end
 
 function NS.FormatMoney(copper, useIcons)
@@ -376,6 +426,39 @@ local function ParseLootGain(msg)
 end
 
 --------------------------------------------------------------------------------
+-- Instance Detection & Visibility
+--------------------------------------------------------------------------------
+function NS.IsInInstance()
+    if not IsInInstance then
+        return false, "none"
+    end
+    local inInstance, instanceType = IsInInstance()
+    if inInstance then
+        return true, instanceType or "instance"
+    end
+    return false, instanceType or "none"
+end
+
+function NS.IsHiddenByInstance()
+    local db = NS.db
+    if not db or not db.hideInInstance then
+        return false
+    end
+    return NS.IsInInstance() and true or false
+end
+
+function NS.ShouldShowHUD()
+    local db = NS.db
+    if not db or not db.enabled or not db.shown then
+        return false
+    end
+    if NS.IsHiddenByInstance() then
+        return false
+    end
+    return true
+end
+
+--------------------------------------------------------------------------------
 -- Quest Tracker Mutual-Exclusion (Combat-Safe)
 --------------------------------------------------------------------------------
 local function GetQuestTrackerFrame()
@@ -395,13 +478,13 @@ function NS.SyncQuestTracker()
     pendingTrackerSync = false
 
     local db = NS.db
-    local shouldHide = db and db.enabled and db.shown and db.hideQuestTracker
+    local shouldHide = NS.ShouldShowHUD() and db and db.hideQuestTracker
 
     if not trackerHooked then
         trackerHooked = true
         hooksecurefunc(frame, "Show", function(self)
             local d = NS.db
-            if d and d.enabled and d.shown and d.hideQuestTracker and trackerHiddenByUs then
+            if NS.ShouldShowHUD() and d and d.hideQuestTracker and trackerHiddenByUs then
                 if InCombatLockdown and InCombatLockdown() then
                     pendingTrackerSync = true
                 else
@@ -487,6 +570,14 @@ function NS.ResetSession()
     if not NS.db then
         return
     end
+    stalePromptPending = false
+    staleBuffer = nil
+    disenchantCasting = false
+    disenchantSnapshot = nil
+    disenchantPending = nil
+    if NS.HideStaleSessionPrompt then
+        NS.HideStaleSessionPrompt()
+    end
     NS.db.session = CreateEmptySession()
     lastTickTime = nil
     lastActivityTime = nil
@@ -496,15 +587,67 @@ function NS.ResetSession()
     end
 end
 
+function NS.DismissStaleSessionReset()
+    stalePromptPending = false
+    staleBuffer = nil
+    if NS.HideStaleSessionPrompt then
+        NS.HideStaleSessionPrompt()
+    end
+end
+
+function NS.SyncInstanceState()
+    if not NS.db then
+        return
+    end
+    if NS.IsHiddenByInstance() then
+        local s = NS.db.session
+        if s and s.state == "running" then
+            NS.PauseSession(true)
+        end
+        if stalePromptPending then
+            NS.DismissStaleSessionReset()
+        end
+    end
+    NS.SyncQuestTracker()
+    if NS.ApplyHUDAppearance then
+        NS.ApplyHUDAppearance()
+    end
+    if NS.RefreshConfigWindow then
+        NS.RefreshConfigWindow()
+    end
+end
+
 --------------------------------------------------------------------------------
 -- Recording Events
 --------------------------------------------------------------------------------
-local function RecordMobKillXP(mobName, xp)
+local function RecordMobKillXP(mobName, xp, isReplay)
     local db = NS.db
     if not db or not db.enabled then
         return
     end
+    if not isReplay and NS.IsHiddenByInstance() then
+        return
+    end
     local s = db.session
+    local nowWall = time and time() or 0
+
+    -- Check whether the previous session is stale before mutating stats
+    if not isReplay and db.staleResetPrompt and not stalePromptPending and nowWall > 0 then
+        local prevXPTime = s.lastXPTime or 0
+        local hasOldData = ((s.totalKills or 0) > 0) or ((s.totalXP or 0) > 0)
+        local thresholdSec = (db.staleResetMinutes or 30) * 60
+        if hasOldData and prevXPTime > 0 and (nowWall - prevXPTime) >= thresholdSec then
+            stalePromptPending = true
+            staleBuffer = {
+                { kind = "xp", mobName = mobName, xp = xp },
+            }
+            if NS.ShowStaleSessionPrompt then
+                NS.ShowStaleSessionPrompt(nowWall - prevXPTime, s.totalKills or 0, s.totalXP or 0)
+            end
+        end
+    elseif not isReplay and stalePromptPending and staleBuffer then
+        table.insert(staleBuffer, { kind = "xp", mobName = mobName, xp = xp })
+    end
 
     -- Auto-start or auto-resume on mob kill
     if s.state == "idle" or s.state == "auto_paused" then
@@ -520,6 +663,9 @@ local function RecordMobKillXP(mobName, xp)
     s.totalXP = (s.totalXP or 0) + xp
     s.lastMobXP = xp
     s.lastMobName = mobName
+    if nowWall > 0 then
+        s.lastXPTime = nowWall
+    end
 
     s.recentXP = s.recentXP or {}
     table.insert(s.recentXP, xp)
@@ -540,10 +686,16 @@ local function RecordMobKillXP(mobName, xp)
     NS.NotifyUIUpdate(true)
 end
 
-local function RecordMoney(copper)
+local function RecordMoney(copper, isReplay)
     local db = NS.db
     if not db or not db.enabled or copper <= 0 then
         return
+    end
+    if not isReplay and NS.IsHiddenByInstance() then
+        return
+    end
+    if not isReplay and stalePromptPending and staleBuffer then
+        table.insert(staleBuffer, { kind = "money", copper = copper })
     end
     local s = db.session
     if s.state == "running" then
@@ -553,14 +705,20 @@ local function RecordMoney(copper)
     NS.NotifyUIUpdate()
 end
 
-local function RecordLoot(itemLink, count)
+local function RecordLoot(itemLink, count, isReplay)
     local db = NS.db
     if not db or not db.enabled or not itemLink then
+        return
+    end
+    if not isReplay and NS.IsHiddenByInstance() then
         return
     end
     local itemID = tonumber(itemLink:match("item:(%d+)"))
     if not itemID then
         return
+    end
+    if not isReplay and stalePromptPending and staleBuffer then
+        table.insert(staleBuffer, { kind = "loot", itemLink = itemLink, count = count })
     end
 
     local s = db.session
@@ -597,6 +755,168 @@ local function RecordLoot(itemLink, count)
 
     entry.count = (entry.count or 0) + (count or 1)
     NS.NotifyUIUpdate()
+end
+
+--------------------------------------------------------------------------------
+-- Disenchant Equipment Replacement (Remove Gear, Keep Resulting Materials)
+--------------------------------------------------------------------------------
+local function CountTrackedBagItems()
+    local counts = {}
+    local s = NS.db and NS.db.session
+    if not s or not s.loot then
+        return counts
+    end
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = SafeGetContainerNumSlots(bag)
+        for slot = 1, numSlots do
+            local itemID, stackCount = SafeGetContainerItemInfo(bag, slot)
+            if itemID and s.loot[itemID] then
+                counts[itemID] = (counts[itemID] or 0) + (stackCount or 1)
+            end
+        end
+    end
+    return counts
+end
+
+local function CountSpecificBagItem(targetItemID)
+    if not targetItemID then
+        return 0
+    end
+    local total = 0
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = SafeGetContainerNumSlots(bag)
+        for slot = 1, numSlots do
+            local itemID, stackCount = SafeGetContainerItemInfo(bag, slot)
+            if itemID == targetItemID then
+                total = total + (stackCount or 1)
+            end
+        end
+    end
+    return total
+end
+
+local function FindLockedBagItem()
+    local maxBag = NUM_BAG_SLOTS or 4
+    for bag = 0, maxBag do
+        local numSlots = SafeGetContainerNumSlots(bag)
+        for slot = 1, numSlots do
+            local itemID, _, isLocked = SafeGetContainerItemInfo(bag, slot)
+            if itemID and isLocked then
+                return itemID
+            end
+        end
+    end
+    return nil
+end
+
+local function CaptureDisenchantSnapshot()
+    local lockedItemID = FindLockedBagItem()
+    local bagCounts = CountTrackedBagItems()
+    local lockedItemBagCount = lockedItemID and CountSpecificBagItem(lockedItemID) or nil
+    return {
+        lockedItemID = lockedItemID,
+        lockedItemBagCount = lockedItemBagCount,
+        bagCounts = bagCounts,
+    }
+end
+
+local function RemoveLootItem(itemID, amount)
+    local s = NS.db and NS.db.session
+    if not s or not s.loot or not itemID then
+        return false
+    end
+    local entry = s.loot[itemID]
+    if not entry or (entry.count or 0) <= 0 then
+        return false
+    end
+    local label = entry.link or entry.name or ("物品 #" .. itemID)
+    local newCount = (entry.count or 0) - (amount or 1)
+    if newCount <= 0 then
+        s.loot[itemID] = nil
+    else
+        entry.count = newCount
+    end
+    NS.Print("已分解 " .. label .. "，已从本次掉落统计中移除（分解材料将自动计入）")
+    NS.NotifyUIUpdate()
+    return true
+end
+
+local function ResolveDisenchantRemoval()
+    if not disenchantPending then
+        return
+    end
+    if GetTime() > disenchantPending.expireAt then
+        disenchantPending = nil
+        return
+    end
+    local db = NS.db
+    local s = db and db.session
+    if not db or not db.enabled or not s or not s.loot then
+        disenchantPending = nil
+        return
+    end
+
+    local snap = disenchantPending.snapshot
+    local currentCounts = CountTrackedBagItems()
+    local removedItemID = nil
+
+    -- Priority 1: Specifically locked item that was tracked in this session
+    if snap.lockedItemID and snap.bagCounts[snap.lockedItemID] then
+        local prev = snap.bagCounts[snap.lockedItemID] or 0
+        local cur = currentCounts[snap.lockedItemID] or 0
+        if cur < prev then
+            removedItemID = snap.lockedItemID
+        end
+    end
+
+    -- Priority 2: Diff across all Uncommon+ tracked loot items
+    if not removedItemID then
+        for itemID, prevCount in pairs(snap.bagCounts) do
+            local entry = s.loot[itemID]
+            if entry and (entry.count or 0) > 0 and (entry.quality or 1) >= 2 then
+                local cur = currentCounts[itemID] or 0
+                if cur < prevCount then
+                    removedItemID = itemID
+                    break
+                end
+            end
+        end
+    end
+
+    -- If the locked item was not part of this session and has been consumed, stop waiting
+    if not removedItemID and snap.lockedItemID and not snap.bagCounts[snap.lockedItemID] then
+        local curLocked = CountSpecificBagItem(snap.lockedItemID)
+        if snap.lockedItemBagCount and curLocked < snap.lockedItemBagCount then
+            disenchantPending = nil
+            return
+        end
+    end
+
+    if removedItemID then
+        disenchantPending = nil
+        RemoveLootItem(removedItemID, 1)
+    end
+end
+
+function NS.AcceptStaleSessionReset()
+    local buf = staleBuffer
+    stalePromptPending = false
+    staleBuffer = nil
+    NS.ResetSession()
+    if buf then
+        for _, ev in ipairs(buf) do
+            if ev.kind == "xp" then
+                RecordMobKillXP(ev.mobName, ev.xp, true)
+            elseif ev.kind == "money" then
+                RecordMoney(ev.copper, true)
+            elseif ev.kind == "loot" then
+                RecordLoot(ev.itemLink, ev.count, true)
+            end
+        end
+    end
+    NS.Print("已清除旧数据并从本次击杀重新开始统计")
 end
 
 --------------------------------------------------------------------------------
@@ -851,7 +1171,9 @@ function NS.SetOption(key, value)
     end
     NS.db[key] = value
 
-    if key == "enabled" or key == "shown" or key == "hideQuestTracker" then
+    if key == "hideInInstance" then
+        NS.SyncInstanceState()
+    elseif key == "enabled" or key == "shown" or key == "hideQuestTracker" then
         NS.SyncQuestTracker()
     end
     if key == "showMinimapButton" and NS.UpdateMinimapButtonVisibility then
@@ -918,6 +1240,8 @@ end
 local driver = CreateFrame("Frame")
 driver:RegisterEvent("ADDON_LOADED")
 driver:RegisterEvent("PLAYER_LOGIN")
+driver:RegisterEvent("PLAYER_ENTERING_WORLD")
+driver:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 driver:RegisterEvent("PLAYER_LOGOUT")
 driver:RegisterEvent("PLAYER_XP_UPDATE")
 driver:RegisterEvent("PLAYER_LEVEL_UP")
@@ -927,8 +1251,16 @@ driver:RegisterEvent("CHAT_MSG_MONEY")
 driver:RegisterEvent("CHAT_MSG_LOOT")
 driver:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 driver:RegisterEvent("PLAYER_REGEN_ENABLED")
+driver:RegisterEvent("UNIT_SPELLCAST_SENT")
+driver:RegisterEvent("UNIT_SPELLCAST_START")
+driver:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+driver:RegisterEvent("UNIT_SPELLCAST_FAILED")
+driver:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED")
+driver:RegisterEvent("ITEM_LOCK_CHANGED")
+driver:RegisterEvent("BAG_UPDATE_DELAYED")
+driver:RegisterEvent("LOOT_CLOSED")
 
-driver:SetScript("OnEvent", function(_, event, arg1, arg2)
+driver:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         NS.InitDB()
         BuildChatMatchers()
@@ -940,8 +1272,12 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2)
         if NS.CreateHUD then
             NS.CreateHUD()
         end
-        NS.SyncQuestTracker()
+        NS.SyncInstanceState()
         NS.NotifyUIUpdate()
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        if NS.db then
+            NS.SyncInstanceState()
+        end
     elseif event == "PLAYER_LOGOUT" then
         FlushElapsed()
     elseif event == "PLAYER_REGEN_ENABLED" then
@@ -979,6 +1315,60 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     elseif event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" or event == "UPDATE_EXHAUSTION" then
         NS.NotifyUIUpdate()
+    elseif event == "UNIT_SPELLCAST_SENT" then
+        if arg1 == "player" and arg4 == DISENCHANT_SPELL_ID and NS.db and NS.db.enabled and not NS.IsHiddenByInstance() then
+            disenchantCasting = true
+            disenchantSnapshot = CaptureDisenchantSnapshot()
+        end
+    elseif event == "UNIT_SPELLCAST_START" then
+        if arg1 == "player" and arg3 == DISENCHANT_SPELL_ID and NS.db and NS.db.enabled and not NS.IsHiddenByInstance() then
+            disenchantCasting = true
+            if not disenchantSnapshot then
+                disenchantSnapshot = CaptureDisenchantSnapshot()
+            elseif not disenchantSnapshot.lockedItemID then
+                local lockedID = FindLockedBagItem()
+                if lockedID then
+                    disenchantSnapshot.lockedItemID = lockedID
+                    disenchantSnapshot.lockedItemBagCount = CountSpecificBagItem(lockedID)
+                end
+            end
+        end
+    elseif event == "ITEM_LOCK_CHANGED" then
+        if disenchantCasting and disenchantSnapshot and not disenchantSnapshot.lockedItemID and arg1 and arg2 then
+            local itemID, _, isLocked = SafeGetContainerItemInfo(arg1, arg2)
+            if itemID and isLocked then
+                disenchantSnapshot.lockedItemID = itemID
+                disenchantSnapshot.lockedItemBagCount = CountSpecificBagItem(itemID)
+            end
+        end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        if arg1 == "player" and arg3 == DISENCHANT_SPELL_ID then
+            disenchantCasting = false
+            if disenchantSnapshot then
+                disenchantPending = {
+                    snapshot = disenchantSnapshot,
+                    expireAt = GetTime() + 15.0,
+                }
+                disenchantSnapshot = nil
+                ResolveDisenchantRemoval()
+            end
+        end
+    elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+        if arg1 == "player" and arg3 == DISENCHANT_SPELL_ID then
+            disenchantCasting = false
+            disenchantSnapshot = nil
+        end
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if disenchantPending then
+            ResolveDisenchantRemoval()
+        end
+    elseif event == "LOOT_CLOSED" then
+        if disenchantPending then
+            ResolveDisenchantRemoval()
+            if disenchantPending then
+                disenchantPending.expireAt = math.min(disenchantPending.expireAt, GetTime() + 1.0)
+            end
+        end
     end
 end)
 
@@ -1026,10 +1416,19 @@ SlashCmdList["FOREVERGRIND"] = function(rawMsg)
         end
     elseif cmd == "show" then
         NS.SetOption("shown", true)
+        if NS.IsHiddenByInstance() then
+            NS.Print("已开启显示（当前处于副本内，离开副本后将自动显示）")
+        end
     elseif cmd == "hide" then
         NS.SetOption("shown", false)
     elseif cmd == "toggle" then
         NS.SetOption("shown", not NS.db.shown)
+        if NS.db.shown and NS.IsHiddenByInstance() then
+            NS.Print("已开启显示（当前处于副本内，离开副本后将自动显示）")
+        end
+    elseif cmd == "instance" then
+        NS.SetOption("hideInInstance", not NS.db.hideInInstance)
+        NS.Print(NS.db.hideInInstance and "已开启：进入副本时自动隐藏插件" or "已关闭：副本内不再自动隐藏插件")
     elseif cmd == "mini" then
         NS.SetOption("miniMode", not NS.db.miniMode)
     elseif cmd == "lock" then
@@ -1060,6 +1459,7 @@ SlashCmdList["FOREVERGRIND"] = function(rawMsg)
         NS.Print("  /fg reset     - 重置本次刷怪统计")
         NS.Print("  /fg lock      - 锁定/解锁 HUD 位置")
         NS.Print("  /fg quest     - 切换是否隐藏系统任务追踪栏")
+        NS.Print("  /fg instance  - 切换是否在副本内自动隐藏插件")
         NS.Print("  /fg minimap   - 显示/隐藏小地图图标")
     end
 end
