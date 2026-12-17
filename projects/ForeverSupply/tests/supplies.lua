@@ -297,7 +297,9 @@ local function runScenario(classFile, playerLevel, testFn, opts)
     testFn(env)
 end
 
-local function body(item) return "#showtooltip item:" .. item .. "\n/use item:" .. item end
+local function body(item, key)
+    return "#showtooltip item:" .. item .. "\n/use item:" .. item .. (key and ("\n#FS:" .. key) or "")
+end
 
 ----------------------------------------------------------------------------
 -- 1. Mage presets (food/water) + macro sync + dirty check + pending stability
@@ -311,14 +313,14 @@ runScenario("MAGE", 20, function(e)
     local s1, s2 = e.frames.ForeverSupplySlot1, e.frames.ForeverSupplySlot2
     assert(s1 and s2 and s1._clicks[1] == "AnyDown" and s1._clicks[2] == "AnyUp")
     assert(e.frames.ForeverSupplySlot3 == nil, "No extra buttons without custom slots")
-    assert(e.getMacroBody("FS_面包") == "#showtooltip\n")
-    assert(e.getMacroBody("FS_魔法水") == "#showtooltip\n")
+    assert(e.getMacroBody("FS_面包") == "#showtooltip\n#FS:food")
+    assert(e.getMacroBody("FS_魔法水") == "#showtooltip\n#FS:water")
 
     e.spells[587], e.spells[597], e.spells[5504] = true, true, true
     e.fire("SPELLS_CHANGED")
     assert(s1:GetAttribute("type") == "spell" and s1:GetAttribute("spell") == 597)
-    assert(e.getMacroBody("FS_面包") == "#showtooltip 造食术(等级 2)\n/cast 造食术(等级 2)")
-    assert(e.getMacroBody("FS_魔法水") == "#showtooltip 造水术(等级 1)\n/cast 造水术(等级 1)")
+    assert(e.getMacroBody("FS_面包") == "#showtooltip 造食术(等级 2)\n/cast 造食术(等级 2)\n#FS:food")
+    assert(e.getMacroBody("FS_魔法水") == "#showtooltip 造水术(等级 1)\n/cast 造水术(等级 1)\n#FS:water")
 
     local editsBefore = e.getEditMacroCalls()
     e.fire("BAG_UPDATE_DELAYED")
@@ -327,29 +329,29 @@ runScenario("MAGE", 20, function(e)
     e.bag[8076], e.bag[1113], e.bag[5349] = 1, 2, 1
     e.fire("BAG_UPDATE_DELAYED")
     assert(s1:GetAttribute("item") == "item:1113")
-    assert(e.getMacroBody("FS_面包") == body(1113))
+    assert(e.getMacroBody("FS_面包") == body(1113, "food"))
 
     e.bag[1113] = 0
     e.fire("BAG_UPDATE_DELAYED")
-    assert(e.getMacroBody("FS_面包") == body(5349))
+    assert(e.getMacroBody("FS_面包") == body(5349, "food"))
 
     e.setCombat(true)
     e.bag[5349] = 0
     e.fire("BAG_UPDATE_DELAYED")
     assert(s1:GetAttribute("type") == "item")
-    assert(e.getMacroBody("FS_面包") == body(5349))
+    assert(e.getMacroBody("FS_面包") == body(5349, "food"))
     e.setCombat(false)
     assert(s1:GetAttribute("type") == "spell" and s1:GetAttribute("spell") == 597)
-    assert(e.getMacroBody("FS_面包") == "#showtooltip 造食术(等级 2)\n/cast 造食术(等级 2)")
+    assert(e.getMacroBody("FS_面包") == "#showtooltip 造食术(等级 2)\n/cast 造食术(等级 2)\n#FS:food")
 
     e.bag[5350] = 3
     e.setPending(5350)
     e.fire("BAG_UPDATE_DELAYED")
     assert(s2:GetAttribute("type") == nil and e.requestedItems[5350] == true)
-    assert(e.getMacroBody("FS_魔法水") == "#showtooltip 造水术(等级 1)\n/cast 造水术(等级 1)")
+    assert(e.getMacroBody("FS_魔法水") == "#showtooltip 造水术(等级 1)\n/cast 造水术(等级 1)\n#FS:water")
     e.setPending(nil)
     e.fire("GET_ITEM_INFO_RECEIVED", 5350, true)
-    assert(e.getMacroBody("FS_魔法水") == body(5350))
+    assert(e.getMacroBody("FS_魔法水") == body(5350, "water"))
 end)
 
 ----------------------------------------------------------------------------
@@ -364,26 +366,26 @@ runScenario("WARLOCK", 60, function(e)
     e.spells[11729], e.spells[11730], e.spells[20757] = true, true, true
     e.fire("SPELLS_CHANGED")
     assert(e.requestedSpells[11730] == true)
-    assert(e.getMacroBody("FS_治疗石") == "#showtooltip 制造治疗石\n/cast 制造治疗石")
-    assert(e.getMacroBody("FS_灵魂石") == "#showtooltip 制造灵魂石(特效)\n/cast 制造灵魂石(特效)")
+    assert(e.getMacroBody("FS_治疗石") == "#showtooltip 制造治疗石\n/cast 制造治疗石\n#FS:healthstone")
+    assert(e.getMacroBody("FS_灵魂石") == "#showtooltip 制造灵魂石(特效)\n/cast 制造灵魂石(特效)\n#FS:soulstone")
     assert(hs.missingReagent == true and ss.missingReagent == true)
 
     e.setPendingSpellSubtext(11730, false)
     e.fire("SPELL_DATA_LOAD_RESULT", 11730, true)
-    assert(e.getMacroBody("FS_治疗石") == "#showtooltip 制造治疗石(特效)\n/cast 制造治疗石(特效)")
+    assert(e.getMacroBody("FS_治疗石") == "#showtooltip 制造治疗石(特效)\n/cast 制造治疗石(特效)\n#FS:healthstone")
 
     e.bag[6265], e.bag[9421], e.bag[19013], e.bag[16896] = 4, 1, 1, 1
     e.fire("BAG_UPDATE_DELAYED")
     assert(hs.missingReagent == false)
-    assert(e.getMacroBody("FS_治疗石") == body(19013))
-    assert(e.getMacroBody("FS_灵魂石") == "#showtooltip item:16896\n/use [@player,mod:alt][@target,help][@player] item:16896")
+    assert(e.getMacroBody("FS_治疗石") == body(19013, "healthstone"))
+    assert(e.getMacroBody("FS_灵魂石") == "#showtooltip item:16896\n/use [@player,mod:alt][@target,help][@player] item:16896\n#FS:soulstone")
 
     e.setCombat(true)
     e.bag[19013] = 0
     e.fire("BAG_UPDATE_DELAYED")
-    assert(e.getMacroBody("FS_治疗石") == body(19013))
+    assert(e.getMacroBody("FS_治疗石") == body(19013, "healthstone"))
     e.setCombat(false)
-    assert(e.getMacroBody("FS_治疗石") == body(9421))
+    assert(e.getMacroBody("FS_治疗石") == body(9421, "healthstone"))
 
     e.slash("grab 1")
     assert(e.getPickedUpMacro() == _G.GetMacroIndexByName("FS_治疗石"))
@@ -478,18 +480,18 @@ runScenario("WARRIOR", 60, function(e)
     e.fire("BAG_UPDATE_DELAYED")
     assert(s1:GetAttribute("type") == "item" and s1:GetAttribute("item") == "item:118")
     assert(s1.caption._text == "药水 2")
-    assert(e.getMacroBody("FS_自定义1") == body(118))
+    assert(e.getMacroBody("FS_自定义1") == body(118, "custom1"))
 
     e.bag[929] = 1
     e.fire("BAG_UPDATE_DELAYED")
     assert(s1:GetAttribute("item") == "item:929", "Higher priority item must win")
-    assert(e.getMacroBody("FS_自定义1") == body(929))
+    assert(e.getMacroBody("FS_自定义1") == body(929, "custom1"))
 
     e.bag[929], e.bag[118] = 0, 0
     e.spells[2061] = true
     e.fire("SPELLS_CHANGED")
     assert(s1:GetAttribute("type") == "spell" and s1:GetAttribute("spell") == 2061)
-    assert(e.getMacroBody("FS_自定义1") == "#showtooltip 快速治疗\n/cast 快速治疗")
+    assert(e.getMacroBody("FS_自定义1") == "#showtooltip 快速治疗\n/cast 快速治疗\n#FS:custom1")
 
     -- second slot, reorder, nextSlotId never reused after delete
     ok, msg, id = ns.AddCustomSlot("面包", { { kind = "item", id = 2455 } })
@@ -601,41 +603,58 @@ runScenario("MAGE", 60, function(e)
     e.fire("BAG_UPDATE_DELAYED")
     assert(_G.GetMacroIndexByName("FS_面包") == 0, "Sync must not recreate the old default macro")
 
-    -- validation: too long, duplicate with another slot, collision with unrelated macro
+    -- validation: too long is still rejected, while duplicate titles (across slots or unrelated macros) are allowed
     ok, msg = ns.RenameSlotMacro(1, "一二三四五六七八九十一二三四五六七")
     assert(not ok and msg:find("过长"))
+    local waterIdx = _G.GetMacroIndexByName("FS_魔法水")
     ok, msg = ns.RenameSlotMacro(1, "FS_魔法水")
-    assert(not ok and msg:find("重复"))
-    _G.CreateMacro("别人的宏", "x", "#a", true)
-    ok, msg = ns.RenameSlotMacro(1, "别人的宏")
-    assert(not ok and msg:find("同名"))
-    assert(ns.slotConfigs[1].macroName == "我的面包")
+    assert(ok, msg)
+    assert(e.macros[idx].name == "FS_魔法水" and e.macros[waterIdx].name == "FS_魔法水")
+    assert(e.macros[idx].body:find("#FS:food") and e.macros[waterIdx].body:find("#FS:water"))
 
-    -- grab follows the new title; empty text restores the default
-    e.slash("grab 1")
-    assert(e.getPickedUpMacro() == idx)
+    local otherIdx = _G.CreateMacro("别人的宏", "x", "#a", true)
+    ok, msg = ns.RenameSlotMacro(1, "别人的宏")
+    assert(ok, msg)
+    assert(e.macros[idx].name == "别人的宏" and e.macros[otherIdx].body == "#a", "Unrelated macro must stay untouched")
+
+    -- both slots renamed to single space " ": sync, grab and delete stay independent
     ok = ns.RenameSlotMacro(1, " ")
     assert(ok and ns.slotConfigs[1].macroName == " " and ns.db.macroNames.food == " ")
-    assert(_G.GetMacroIndexByName(" ") == idx)
+    ok = ns.RenameSlotMacro(2, " ")
+    assert(ok and ns.slotConfigs[2].macroName == " " and ns.db.macroNames.water == " ")
+    assert(e.macros[idx].name == " " and e.macros[waterIdx].name == " ")
+    e.bag[5349], e.bag[5350] = 2, 3
+    e.fire("BAG_UPDATE_DELAYED")
+    assert(e.macros[idx].body == body(5349, "food"), "Duplicate-titled slot 1 updates its own macro")
+    assert(e.macros[waterIdx].body == body(5350, "water"), "Duplicate-titled slot 2 updates its own macro")
+    e.slash("grab 1")
+    assert(e.getPickedUpMacro() == idx)
+    e.slash("grab 2")
+    assert(e.getPickedUpMacro() == waterIdx)
+
+    -- empty text restores the default
     ok = ns.RenameSlotMacro(1, "")
-    assert(ok and ns.db.macroNames.food == nil and _G.GetMacroIndexByName("FS_面包") == idx)
+    assert(ok and ns.db.macroNames.food == nil and e.macros[idx].name == "FS_面包")
     ok = ns.RenameSlotMacro(1, "   ")
-    assert(ok and ns.db.macroNames.food == nil and _G.GetMacroIndexByName("FS_面包") == idx)
+    assert(ok and ns.db.macroNames.food == nil and e.macros[idx].name == "FS_面包")
+    ok = ns.RenameSlotMacro(2, "")
+    assert(ok and ns.db.macroNames.water == nil and e.macros[waterIdx].name == "FS_魔法水")
 
     -- slash form + combat guard
     e.slash("rename 2 水水")
-    assert(_G.GetMacroIndexByName("水水") > 0)
+    assert(e.macros[waterIdx].name == "水水")
     e.setCombat(true)
     ok, msg = ns.RenameSlotMacro(2, "战斗中")
     assert(not ok and msg:find("战斗"))
     e.setCombat(false)
 
-    -- custom slot: renamed macro is the one deleted with the slot
+    -- custom slot: renamed macro sharing a duplicate title deletes only its own macro
     local _, _, cid = ns.AddCustomSlot("药水", { { kind = "item", id = 929 } })
-    ok = ns.RenameSlotMacro(3, "药水宏")
-    assert(ok and _G.GetMacroIndexByName("药水宏") > 0)
+    ok = ns.RenameSlotMacro(3, "水水")
+    local customIdx = e.frames.ForeverSupplySlot3.macroIndex
+    assert(ok and customIdx and customIdx ~= waterIdx and e.macros[customIdx].name == "水水")
     assert(ns.RemoveCustomSlot(cid))
-    assert(_G.GetMacroIndexByName("药水宏") == 0 and ns.db.macroNames["custom" .. cid] == nil)
+    assert(e.macros[customIdx] == nil and e.macros[waterIdx] ~= nil and ns.db.macroNames["custom" .. cid] == nil)
 
     -- inline editor in the dialog
     e.slash("")

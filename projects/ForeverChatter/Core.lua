@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME or "ForeverChatter"
-NS.VERSION = "v1.0.0"
+NS.VERSION = "v1.1.0"
 NS.PREFIX = "|cff44ddff[ForeverChatter]|r "
 
 -- Keybinding localization globals for Bindings.xml
@@ -20,7 +20,14 @@ NS.DEFAULTS = {
     scrollbackLines = 500,
     fontSize = 14,
     fontOutline = true,
-    editBoxOnTop = false,
+    editBoxPosition = "bottom", -- "bottom" | "top" | "free" | "default"
+    editBoxFreePos = {
+        point = "CENTER",
+        relPoint = "CENTER",
+        x = 0,
+        y = -180,
+    },
+    editBoxOnTop = false, -- 兼容旧配置字段，自动与 editBoxPosition 同步
     editBoxAltArrows = true,
     stickyChannels = true,
     timestamps = true,
@@ -197,25 +204,48 @@ function NS.Print(msg)
     end
 end
 
+local reportedErrors = {}
+function NS.ReportError(where, err)
+    local key = tostring(where) .. tostring(err)
+    if reportedErrors[key] then
+        return
+    end
+    reportedErrors[key] = true
+    local text = "|cffff4444初始化错误|r [" .. tostring(where) .. "]: " .. tostring(err)
+    NS.errors = NS.errors or {}
+    table.insert(NS.errors, text)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(5, function() NS.Print(text) end)
+    else
+        NS.Print(text)
+    end
+end
+
 function NS.Debug(msg)
     if NS.db and NS.db.debug then
         NS.Print("|cff88aacc[DEBUG]|r " .. tostring(msg))
     end
 end
 
+-- 优先使用经典全局函数（Forever 客户端中其他聊天插件验证可用），
+-- 仅在其不存在时才退回 ChatFrameUtil，避免注册到未被实际使用的过滤表。
 function NS.AddMessageEventFilter(event, fn)
-    if ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter then
-        ChatFrameUtil.AddMessageEventFilter(event, fn)
-    elseif ChatFrame_AddMessageEventFilter then
+    if type(ChatFrame_AddMessageEventFilter) == "function" then
         ChatFrame_AddMessageEventFilter(event, fn)
+        return true
+    elseif ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter then
+        ChatFrameUtil.AddMessageEventFilter(event, fn)
+        return true
     end
+    NS.ReportError("过滤注册", "找不到 AddMessageEventFilter API")
+    return false
 end
 
 function NS.RemoveMessageEventFilter(event, fn)
-    if ChatFrameUtil and ChatFrameUtil.RemoveMessageEventFilter then
-        ChatFrameUtil.RemoveMessageEventFilter(event, fn)
-    elseif ChatFrame_RemoveMessageEventFilter then
+    if type(ChatFrame_RemoveMessageEventFilter) == "function" then
         ChatFrame_RemoveMessageEventFilter(event, fn)
+    elseif ChatFrameUtil and ChatFrameUtil.RemoveMessageEventFilter then
+        ChatFrameUtil.RemoveMessageEventFilter(event, fn)
     end
 end
 
@@ -266,11 +296,51 @@ function NS.GetActiveChatFrame()
     return DEFAULT_CHAT_FRAME or _G["ChatFrame1"]
 end
 
+local VALID_EDITBOX_POSITIONS = {
+    bottom = true,
+    top = true,
+    free = true,
+    default = true,
+}
+
+function NS.NormalizeEditBoxPosition(pos)
+    if type(pos) == "string" then
+        local lower = NS.TrimString(pos):lower()
+        if VALID_EDITBOX_POSITIONS[lower] then
+            return lower
+        end
+    end
+    return "bottom"
+end
+
+function NS.SetEditBoxPosition(pos)
+    if not NS.db then
+        NS.InitDB()
+    end
+    local normalized = NS.NormalizeEditBoxPosition(pos)
+    NS.db.editBoxPosition = normalized
+    NS.db.editBoxOnTop = (normalized == "top")
+    if normalized ~= "free" and NS.SetEditBoxMoverShown then
+        NS.SetEditBoxMoverShown(false)
+    end
+    NS.ApplyAllSettings()
+    return normalized
+end
+
 function NS.InitDB()
     if type(ForeverChatterDB) ~= "table" then
         ForeverChatterDB = {}
     end
+    -- Migrate legacy editBoxOnTop if editBoxPosition was not explicitly saved
+    if ForeverChatterDB.editBoxPosition == nil and ForeverChatterDB.editBoxOnTop ~= nil then
+        ForeverChatterDB.editBoxPosition = ForeverChatterDB.editBoxOnTop and "top" or "bottom"
+    end
     ApplyDefaults(ForeverChatterDB, NS.DEFAULTS)
+    ForeverChatterDB.editBoxPosition = NS.NormalizeEditBoxPosition(ForeverChatterDB.editBoxPosition)
+    ForeverChatterDB.editBoxOnTop = (ForeverChatterDB.editBoxPosition == "top")
+    if type(ForeverChatterDB.editBoxFreePos) ~= "table" then
+        ForeverChatterDB.editBoxFreePos = DeepCopy(NS.DEFAULTS.editBoxFreePos)
+    end
     NS.db = ForeverChatterDB
     return NS.db
 end
@@ -308,6 +378,7 @@ local function PrintHelp()
     NS.Print("  /fchatter unblock <玩家名> — 将玩家移出屏蔽名单")
     NS.Print("  /fchatter gp — 进入 / 退出手柄聊天焦点模式")
     NS.Print("  /fchatter phrase — 打开手柄快捷短语面板")
+    NS.Print("  /fchatter editbox [bottom|top|free|default] — 设置输入框位置（底部/顶部/自由/默认）")
     NS.Print("  /fchatter minimap — 显示 / 隐藏小地图按钮")
     NS.Print("  /fchatter debug — 开关调试日志")
     NS.Print("  /tt <内容> — 快速密语当前目标")
@@ -381,6 +452,50 @@ local function HandleSlashCommand(input)
         if NS.ToggleQuickPhrasePanel then
             NS.ToggleQuickPhrasePanel()
         end
+    elseif cmd == "editbox" or cmd == "input" then
+        local mode = NS.TrimString(rest or ""):lower()
+        if mode == "" then
+            local order = { "bottom", "top", "free", "default" }
+            local cur = NS.NormalizeEditBoxPosition(NS.db and NS.db.editBoxPosition)
+            local nextMode = "bottom"
+            for i, m in ipairs(order) do
+                if m == cur then
+                    nextMode = order[(i % #order) + 1]
+                    break
+                end
+            end
+            mode = nextMode
+        elseif mode == "unlock" or mode == "move" then
+            NS.SetEditBoxPosition("free")
+            if NS.SetEditBoxMoverShown then
+                NS.SetEditBoxMoverShown(true)
+            end
+            NS.Print("已切换到自由拖动模式，请拖动屏幕上的输入框定位条，完成后再次输入 /fchatter editbox lock 或在设置中锁定。")
+            return
+        elseif mode == "lock" then
+            if NS.SetEditBoxMoverShown then
+                NS.SetEditBoxMoverShown(false)
+            end
+            NS.Print("已锁定输入框位置。")
+            return
+        elseif mode == "reset" then
+            if NS.ResetEditBoxFreePosition then
+                NS.ResetEditBoxFreePosition()
+            end
+            NS.Print("已重置输入框自由位置。")
+            return
+        elseif not VALID_EDITBOX_POSITIONS[mode] then
+            NS.Print("用法：/fchatter editbox [bottom|top|free|default|unlock|lock|reset]")
+            return
+        end
+        local labels = {
+            bottom = "聊天框底部",
+            top = "聊天框顶部",
+            free = "自由拖动",
+            default = "系统默认",
+        }
+        NS.SetEditBoxPosition(mode)
+        NS.Print("聊天输入框位置已设置为：|cff44ddff" .. (labels[mode] or mode) .. "|r")
     elseif cmd == "minimap" then
         NS.db.showMinimapButton = not NS.db.showMinimapButton
         NS.ApplyAllSettings()
@@ -430,22 +545,25 @@ if bootFrame then
             if not NS.db then
                 NS.InitDB()
             end
-            if NS.InitChatEnhance then
-                NS.InitChatEnhance()
+            local steps = {
+                { "聊天增强", NS.InitChatEnhance },
+                { "聊天过滤", NS.InitChatFilter },
+                { "手柄控制", NS.InitGamePadChat },
+                { "小地图按钮", NS.InitMinimapButton },
+                { "选项入口", NS.RegisterBlizzardOptionsShortcut },
+            }
+            for _, step in ipairs(steps) do
+                if step[2] then
+                    local ok, err = pcall(step[2])
+                    if not ok then
+                        NS.ReportError(step[1], err)
+                    end
+                end
             end
-            if NS.InitChatFilter then
-                NS.InitChatFilter()
+            local ok, err = pcall(NS.ApplyAllSettings)
+            if not ok then
+                NS.ReportError("应用设置", err)
             end
-            if NS.InitGamePadChat then
-                NS.InitGamePadChat()
-            end
-            if NS.InitMinimapButton then
-                NS.InitMinimapButton()
-            end
-            if NS.RegisterBlizzardOptionsShortcut then
-                NS.RegisterBlizzardOptionsShortcut()
-            end
-            NS.ApplyAllSettings()
         end
     end)
 end
