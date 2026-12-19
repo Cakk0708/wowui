@@ -9,6 +9,22 @@ local logFilterMode = "all" -- "all" | "forever" | "blocked"
 local selectedLogId = nil
 local scannerReportText = "点击「立即扫描」或「仅扫 Forever」检测暴雪关键 UI 的当前污染状态。\n也可先点「记录基线」，操作某个插件后再点「对比新增污染」。"
 
+local function IsGamePadModeEnabled()
+    if C_GamePad and C_GamePad.IsEnabled then
+        local ok, enabled = pcall(C_GamePad.IsEnabled)
+        if ok and enabled then
+            return true
+        end
+    end
+    if GetCVarBool then
+        local ok, enabled = pcall(GetCVarBool, "GamePadEnable")
+        if ok and enabled then
+            return true
+        end
+    end
+    return false
+end
+
 local function CreateCopyableTextArea(parent, namePrefix, width, height)
     local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     box:SetBackdrop({
@@ -52,8 +68,18 @@ local function CreateCopyableTextArea(parent, namePrefix, width, height)
     end
 
     function box:SelectAllForCopy()
+        -- In Forever GamePad mode, calling EditBox:SetFocus() from tainted addon Lua
+        -- synchronously triggers Blizzard_GamepadSharedUtility/FrameControlsManager
+        -- and taints InputBindingManager (causing SetOverrideBindingClick BLOCKED /
+        -- SetPreferredGamepadInteractTarget FORBIDDEN). Only highlight text in GamePad
+        -- mode so hardware mouse click handles focus securely.
+        if IsGamePadModeEnabled() or (InCombatLockdown and InCombatLockdown()) then
+            edit:HighlightText()
+            return false
+        end
         edit:SetFocus()
         edit:HighlightText()
+        return true
     end
 
     box.scroll = scroll
@@ -186,6 +212,11 @@ local function CreateMainWindow()
 
     local closeX = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeX:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+    -- Override default UIPanelCloseButton OnClick (HideParentPanel -> HideUIPanel)
+    -- so closing this diagnostic frame never touches Blizzard's UIPanel management.
+    closeX:SetScript("OnClick", function()
+        f:Hide()
+    end)
 
     -- Top Tabs + Native taintLog toggle
     local tabLogs = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
@@ -276,8 +307,11 @@ local function CreateMainWindow()
     btnCopySummary:SetText("汇总报告复制")
     btnCopySummary:SetScript("OnClick", function()
         f.detailBox:SetReportText(NS.FormatSummaryReport(20))
-        f.detailBox:SelectAllForCopy()
-        NS.Print("已生成最近 20 条汇总报告并全选，请按 Cmd+C / Ctrl+C 复制。")
+        if f.detailBox:SelectAllForCopy() then
+            NS.Print("已生成最近 20 条汇总报告并全选，请按 Cmd+C / Ctrl+C 复制。")
+        else
+            NS.Print("已生成最近 20 条汇总报告（手柄/战斗模式下已跳过自动聚焦防污染，请点一下右侧文本框后按 Cmd+A 再 Cmd+C 复制）。")
+        end
     end)
 
     local btnCopyOne = CreateFrame("Button", nil, logsPane, "UIPanelButtonTemplate")
@@ -285,8 +319,11 @@ local function CreateMainWindow()
     btnCopyOne:SetPoint("RIGHT", btnCopySummary, "LEFT", -6, 0)
     btnCopyOne:SetText("全选当前详情")
     btnCopyOne:SetScript("OnClick", function()
-        f.detailBox:SelectAllForCopy()
-        NS.Print("已全选当前报告，请按 Cmd+C / Ctrl+C 复制。")
+        if f.detailBox:SelectAllForCopy() then
+            NS.Print("已全选当前报告，请按 Cmd+C / Ctrl+C 复制。")
+        else
+            NS.Print("手柄/战斗模式下已跳过自动聚焦以防污染手柄焦点系统，请点击右侧文本框后按 Cmd+A 再 Cmd+C 复制。")
+        end
     end)
 
     -- Left list box
@@ -385,8 +422,11 @@ local function CreateMainWindow()
     btnCopyScan:SetPoint("TOPRIGHT", scanPane, "TOPRIGHT", 0, 0)
     btnCopyScan:SetText("全选扫描报告")
     btnCopyScan:SetScript("OnClick", function()
-        f.scanBox:SelectAllForCopy()
-        NS.Print("已全选扫描报告，请按 Cmd+C / Ctrl+C 复制。")
+        if f.scanBox:SelectAllForCopy() then
+            NS.Print("已全选扫描报告，请按 Cmd+C / Ctrl+C 复制。")
+        else
+            NS.Print("手柄/战斗模式下已跳过自动聚焦以防污染手柄焦点系统，请点击下方文本框后按 Cmd+A 再 Cmd+C 复制。")
+        end
     end)
 
     local scanMeta = scanPane:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -414,8 +454,11 @@ local function CreateMainWindow()
     end)
     f.cbChatNotify:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 12)
 
-    f.cbLuaErr = CreateCheckbox(f, "同时捕获 Lua 报错", function(checked)
+    f.cbLuaErr = CreateCheckbox(f, "捕获 Lua 报错(挂钩)", function(checked)
         NS.db.captureLuaErrors = checked
+        if checked and NS.EnsureLuaErrorHook then
+            NS.EnsureLuaErrorHook()
+        end
     end)
     f.cbLuaErr:SetPoint("LEFT", f.cbChatNotify.label, "RIGHT", 14, 0)
 

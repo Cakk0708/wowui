@@ -31,6 +31,13 @@ local GLOBAL_WATCH_LIST = {
     "MainMenuBar",
     "ActionButton1",
     "OverrideActionBar",
+    -- Forever GamePad & shared callback systems
+    "FrameControlsManager",
+    "InputBindingManager",
+    "BindingSetFactory",
+    "GlobalCallbackRegistry",
+    "EventRegistry",
+    "LootFrame",
 }
 
 local TABLE_WATCH_LIST = {
@@ -64,6 +71,13 @@ local FRAME_FIELD_WATCH_LIST = {
     { name = "PlayerFrame", maxKeys = 120 },
     { name = "TargetFrame", maxKeys = 120 },
     { name = "CompactRaidFrameContainer", maxKeys = 120 },
+    -- Forever GamePad UI & LootFrame (Blizzard_GamepadSharedUtility)
+    { name = "FrameControlsManager", maxKeys = 200 },
+    { name = "InputBindingManager", maxKeys = 200 },
+    { name = "BindingSetFactory", maxKeys = 160 },
+    { name = "GlobalCallbackRegistry", maxKeys = 120 },
+    { name = "EventRegistry", maxKeys = 120 },
+    { name = "LootFrame", maxKeys = 160 },
 }
 
 local lastScanResult = nil

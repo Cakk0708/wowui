@@ -1,6 +1,6 @@
 # ForeverTaintWatch
 
-**版本：v1.0.0**  
+**版本：v1.0.1**  
 适用于《魔兽世界：Forever》（Interface 16001）的**零污染插件污染（Taint）与暴雪保护拦截诊断工具**。
 
 当游戏弹出「xxx 已被禁用，因为该功能只对暴雪的 UI 开放」时，暴雪默认提示不会显示具体被拦截的受保护函数及污染源头。`ForeverTaintWatch` 通过实时拦截记录、案发前事件回放与主动 `issecurevariable()` 污染扫描，帮助你快速定位根因。
@@ -18,8 +18,9 @@
 3. **主动污染扫描与基线对比（Baseline Diff）**
    * 使用暴雪原生 `issecurevariable()` 只读扫描高频雷区（`ObjectiveTrackerFrame`、`UISpecialFrames`、`UIPanelWindows`、`SettingsPanel`、冷却管理器 CDM 框体、`GameTooltip`、动作条等）。
    * 支持「记录基线 -> 操作目标插件 -> 对比新增污染」，在脱战状态下就能精准定位是哪一步操作造成了污染。
-4. **严格零污染设计**
-   * 不修改任何暴雪原生框体，不向 `UISpecialFrames` / `StaticPopupDialogs` / `SettingsPanel` 写入数据，自身绝不引入新污染。
+4. **严格零污染设计（手柄模式特别加固）**
+   * 不修改任何暴雪原生框体，不向 `UISpecialFrames` / `StaticPopupDialogs` / `SettingsPanel` 写入数据，右上角关闭按钮覆写为直接 `Hide()`（绕过 `HideUIPanel`）。
+   * 手柄模式（`C_GamePad.IsEnabled()`）与战斗中跳过 Lua 主动 `EditBox:SetFocus()`，避免触发 `FrameControlsManager` / `InputBindingManager` 焦点污染；全局 `seterrorhandler` 改为按需开启。
 5. **持久化落盘与一键复制报告**
    * 日志自动保存到 `WTF/Account/<账号>/SavedVariables/ForeverTaintWatch.lua`（默认保留最近 100 条）。
    * 面板内置一键全选复制框，可一键复制单条详情、近期汇总或扫描报告。

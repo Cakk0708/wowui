@@ -180,19 +180,59 @@ local function NormalizeTrigger(trigger)
 end
 NS.NormalizeTrigger = NormalizeTrigger
 
-local function NormalizeShowInCombat(showInCombat)
-    return showInCombat ~= false
+local function NormalizeCombatMode(mode)
+    if mode == "combat" then
+        return "combat"
+    elseif mode == "nocombat" or mode == false then
+        return "nocombat"
+    end
+    return "always"
 end
-NS.NormalizeShowInCombat = NormalizeShowInCombat
+NS.NormalizeCombatMode = NormalizeCombatMode
+NS.NormalizeShowInCombat = NormalizeCombatMode
+
+local function ShouldShowBuffForCombatState(combatMode, inCombat)
+    local mode = NormalizeCombatMode(combatMode)
+    if mode == "combat" then
+        return inCombat == true
+    elseif mode == "nocombat" then
+        return not inCombat
+    end
+    return true
+end
+NS.ShouldShowBuffForCombatState = ShouldShowBuffForCombatState
+
+local function GetCombatModeLabel(combatMode)
+    local mode = NormalizeCombatMode(combatMode)
+    if mode == "combat" then
+        return "仅战斗中"
+    elseif mode == "nocombat" then
+        return "仅非战斗"
+    end
+    return "都显示"
+end
+NS.GetCombatModeLabel = GetCombatModeLabel
+
+local function GetNextCombatMode(combatMode)
+    local mode = NormalizeCombatMode(combatMode)
+    if mode == "always" then
+        return "combat"
+    elseif mode == "combat" then
+        return "nocombat"
+    end
+    return "always"
+end
+NS.GetNextCombatMode = GetNextCombatMode
 
 local function ExtractBuffSpec(item)
     if type(item) == "table" then
         local key = tostring(item.key or item[1] or ""):match("^%s*(.-)%s*$")
         local talent = (type(item.talent) == "string" and item.talent ~= "") and item.talent or "all"
-        return key, NormalizeTrigger(item.trigger), talent, NormalizeShowInCombat(item.showInCombat)
+        local rawCombat = (item.combatMode ~= nil) and item.combatMode or item.showInCombat
+        return key, NormalizeTrigger(item.trigger), talent, NormalizeCombatMode(rawCombat)
     end
     local key = tostring(item or ""):match("^%s*(.-)%s*$")
-    return key, "missing", "all", true
+    return key, "missing", "all", "always"
 end
 NS.ExtractBuffSpec = ExtractBuffSpec
 
@@ -211,10 +251,10 @@ local function NormalizeSelfBuffList(list)
     local out = {}
     local seen = {}
     for _, item in ipairs(list or {}) do
-        local key, trigger, talent, showInCombat = ExtractBuffSpec(item)
+        local key, trigger, talent, combatMode = ExtractBuffSpec(item)
         if key ~= "" and not seen[key] then
             seen[key] = true
-            table.insert(out, { key = key, trigger = trigger, talent = talent, showInCombat = showInCombat })
+            table.insert(out, { key = key, trigger = trigger, talent = talent, combatMode = combatMode })
         end
     end
     return out
@@ -532,7 +572,8 @@ local function GetAllViewers()
     return viewers
 end
 
--- Safely enumerate all item frames belonging to a CooldownViewer
+-- Safely enumerate all item frames belonging to a CooldownViewer using pure C GetChildren()
+-- (never invoke Blizzard Lua methods like GetItemFrames/EnumerateActive, which may lazily taint caches)
 local function CollectViewerItems(viewer)
     local items = {}
     local seen = {}
@@ -544,27 +585,6 @@ local function CollectViewerItems(viewer)
         end
     end
 
-    if viewer.GetItemFrames then
-        local ok, list = pcall(viewer.GetItemFrames, viewer)
-        if ok and type(list) == "table" then
-            for _, f in ipairs(list) do
-                AddItem(f)
-            end
-        end
-    end
-
-    if viewer.itemFramePool and viewer.itemFramePool.EnumerateActive then
-        local ok = pcall(function()
-            for f in viewer.itemFramePool:EnumerateActive() do
-                AddItem(f)
-            end
-        end)
-        if not ok then
-            -- ignore
-        end
-    end
-
-    -- Also scan direct children (and one level nested container if present)
     local okChildren, children = pcall(function()
         return { viewer:GetChildren() }
     end)
@@ -586,30 +606,18 @@ local function CollectViewerItems(viewer)
     return items
 end
 
--- Safely read cooldownID & spellID from a viewer item frame
+-- Safely read cooldownID & spellID from raw item fields only (zero Blizzard Lua method calls)
 local function GetItemCooldownID(item)
     if not item then
         return nil
     end
 
     local ok, id = pcall(function()
-        if item.GetCooldownID then
-            local v = item:GetCooldownID()
-            if v ~= nil then
-                return v
-            end
-        end
         if item.cooldownID ~= nil then
             return item.cooldownID
         end
         if item.cooldownInfo and item.cooldownInfo.cooldownID ~= nil then
             return item.cooldownInfo.cooldownID
-        end
-        if item.GetCooldownInfo then
-            local info = item:GetCooldownInfo()
-            if info and info.cooldownID ~= nil then
-                return info.cooldownID
-            end
         end
         return nil
     end)
@@ -624,12 +632,6 @@ local function GetItemSpellID(item)
         return nil
     end
     local ok, sid = pcall(function()
-        if item.GetSpellID then
-            local v = item:GetSpellID()
-            if v ~= nil then
-                return v
-            end
-        end
         if item.spellID ~= nil then
             return item.spellID
         end
@@ -656,6 +658,23 @@ local function GetCooldownInfoSafe(cooldownID)
         return info
     end
     return nil
+end
+
+-- Pure read-only scan of live BuffIcon/BuffBar viewer frames to discover currently tracked cooldownIDs
+local function CollectLiveViewerCooldownIDs()
+    local liveSet = {}
+    local hasAny = false
+    for _, v in ipairs(GetAuraViewers()) do
+        local items = CollectViewerItems(v.frame)
+        for _, item in ipairs(items) do
+            local cdID = GetItemCooldownID(item)
+            if cdID then
+                liveSet[cdID] = v.name
+                hasAny = true
+            end
+        end
+    end
+    return liveSet, hasAny
 end
 
 -- Determine if a watchList entry matches a CDM cooldown info entry
@@ -756,7 +775,7 @@ function NS.RebuildTrackedEntries()
     -- 2. Build player self-buff list; direct aura checks work without a configured CDM entry.
     local selfBuffList = (NS.db and NS.db.selfBuffList) or {}
     for _, raw in ipairs(selfBuffList) do
-        local key, trigger, talent, showInCombat = ExtractBuffSpec(raw)
+        local key, trigger, talent, combatMode = ExtractBuffSpec(raw)
         if key ~= "" and NS.IsTalentMatched(talent) then
             local matchedCDM = nil
             for _, entry in ipairs(allDiscovered) do
@@ -771,7 +790,7 @@ function NS.RebuildTrackedEntries()
                     kind = "buff",
                     trigger = trigger,
                     talent = talent,
-                    showInCombat = showInCombat,
+                    combatMode = combatMode,
                     sourceType = "cdm",
                     rawKey = key,
                     cooldownID = matchedCDM.cooldownID,
@@ -791,7 +810,7 @@ function NS.RebuildTrackedEntries()
                     kind = "buff",
                     trigger = trigger,
                     talent = talent,
-                    showInCombat = showInCombat,
+                    combatMode = combatMode,
                     sourceType = "direct",
                     rawKey = key,
                     cooldownID = nil,
@@ -831,7 +850,7 @@ function NS.RebuildTrackedEntries()
 end
 
 -- Safely ensure Blizzard_CooldownViewer & CooldownViewerSettings objects are loaded
-function NS.EnsureCooldownSettingsLoaded()
+function NS.EnsureCooldownSettingsLoaded(skipProviders)
     if not CooldownViewerSettings then
         if C_AddOns and C_AddOns.LoadAddOn then
             pcall(C_AddOns.LoadAddOn, "Blizzard_CooldownViewer")
@@ -843,7 +862,7 @@ function NS.EnsureCooldownSettingsLoaded()
     local settings = CooldownViewerSettings
     local dp = nil
     local lm = nil
-    if settings then
+    if settings and not skipProviders then
         if settings.GetDataProvider then
             local ok, res = pcall(settings.GetDataProvider, settings)
             if ok then
@@ -866,7 +885,7 @@ function NS.OpenBlizzardCooldownSettings()
         NS.Print("战斗中无法打开暴雪原生冷却设置，请脱战后再试。")
         return false
     end
-    local settings = NS.EnsureCooldownSettingsLoaded()
+    local settings = NS.EnsureCooldownSettingsLoaded(true)
     if settings and settings.SetShown then
         local ok = pcall(settings.SetShown, settings, true)
         if ok then
@@ -895,12 +914,18 @@ local function CategoryIDs(dp, category, includeUnknown)
     return {}, false
 end
 
-function NS.GetAllCatalogAuras(runtime)
+-- Taint-safe catalog discovery:
+-- By default (useDataProvider ~= true), NEVER touches CooldownViewerSettings or its shared DataProvider
+-- (which would taint Blizzard_CooldownViewer in combat). Instead combines pure C APIs
+-- (C_CooldownViewer.GetCooldownViewerCategorySet / GetCooldownViewerCooldownInfo) with read-only
+-- live viewer frame cooldownIDs.
+function NS.GetAllCatalogAuras(runtime, useDataProvider)
     local dp
-    if CooldownViewerSettings or not runtime then
+    if useDataProvider then
         local _, provider = NS.EnsureCooldownSettingsLoaded()
         dp = provider
     end
+    local liveTracked, hasLiveFrames = CollectLiveViewerCooldownIDs()
     local catEnum = Enum and Enum.CooldownViewerCategory
 
     local categories = {
@@ -912,45 +937,83 @@ function NS.GetAllCatalogAuras(runtime)
     local catalog = {}
     local seenCD = {}
 
+    local function AppendEntry(cooldownID, catKey, catID, isTrackedFlag, runtimeFallbackFlag, unknownFlag, verifiedFlag, info)
+        if not info then
+            return
+        end
+        local primarySpellID = info.overrideSpellID or info.spellID
+        local spellName = NS.GetSpellNameSafe(primarySpellID) or NS.GetSpellNameSafe(info.spellID)
+        local iconTex = NS.GetSpellTextureSafe(primarySpellID or info.spellID)
+        table.insert(catalog, {
+            cooldownID = cooldownID,
+            spellID = info.spellID,
+            overrideSpellID = info.overrideSpellID,
+            linkedSpellIDs = info.linkedSpellIDs,
+            selfAura = info.selfAura,
+            hasAura = info.hasAura,
+            category = catKey,
+            categoryID = catID,
+            isTracked = isTrackedFlag,
+            runtimeFallback = runtimeFallbackFlag,
+            unknown = unknownFlag,
+            verified = verifiedFlag,
+            name = spellName or ("Spell#" .. tostring(primarySpellID or cooldownID)),
+            icon = iconTex,
+        })
+    end
+
     for _, cat in ipairs(categories) do
         local ids, verified = CategoryIDs(dp, cat.id, false)
         local known = {}
         for _, id in ipairs(ids) do known[id] = true end
-        if not runtime and verified then
+        if not runtime then
             local full, valid = CategoryIDs(dp, cat.id, true)
-            if valid then ids = full end
+            if valid or (not dp and type(full) == "table" and #full > 0) then
+                ids = full
+            end
         end
         for _, cooldownID in ipairs(ids) do
             if not seenCD[cooldownID] then
                 seenCD[cooldownID] = true
                 local info
-                if verified and dp.GetCooldownInfoForID then
+                if verified and dp and dp.GetCooldownInfoForID then
                     local ok, data = pcall(dp.GetCooldownInfoForID, dp, cooldownID)
                     if ok then info = data end
                 end
                 info = info or GetCooldownInfoSafe(cooldownID)
-                if info then
-                    local primarySpellID = info.overrideSpellID or info.spellID
-                    local spellName = NS.GetSpellNameSafe(primarySpellID) or NS.GetSpellNameSafe(info.spellID)
-                    local iconTex = NS.GetSpellTextureSafe(primarySpellID or info.spellID)
-                    table.insert(catalog, {
-                        cooldownID = cooldownID,
-                        spellID = info.spellID,
-                        overrideSpellID = info.overrideSpellID,
-                        linkedSpellIDs = info.linkedSpellIDs,
-                        selfAura = info.selfAura,
-                        hasAura = info.hasAura,
-                        category = cat.key,
-                        categoryID = cat.id,
-                        isTracked = cat.isTracked and verified and known[cooldownID] == true,
-                        runtimeFallback = cat.isTracked and not verified,
-                        unknown = verified and not known[cooldownID],
-                        verified = verified,
-                        name = spellName or ("Spell#" .. tostring(primarySpellID or cooldownID)),
-                        icon = iconTex,
-                    })
+                local inLive = liveTracked[cooldownID] ~= nil
+                local isTracked
+                local runtimeFallback
+                local effectiveCatKey = cat.key
+                if verified then
+                    isTracked = (cat.isTracked and known[cooldownID] == true) or inLive
+                    runtimeFallback = false
+                elseif hasLiveFrames then
+                    isTracked = inLive
+                    runtimeFallback = false
+                    if inLive and not cat.isTracked then
+                        effectiveCatKey = (liveTracked[cooldownID] == "BuffBarCooldownViewer") and "TrackedBar" or "TrackedBuff"
+                    end
+                else
+                    isTracked = false
+                    runtimeFallback = cat.isTracked and known[cooldownID] == true
                 end
+                local isUnknown = (not inLive) and (not known[cooldownID])
+                AppendEntry(cooldownID, effectiveCatKey, cat.id, isTracked, runtimeFallback, isUnknown, verified or hasLiveFrames, info)
             end
+        end
+    end
+
+    -- Include any custom-layout cooldownIDs mounted in live BuffIcon/BuffBar viewers not returned by default sets
+    for cooldownID, viewerName in pairs(liveTracked) do
+        if not seenCD[cooldownID] then
+            seenCD[cooldownID] = true
+            local info = GetCooldownInfoSafe(cooldownID)
+            local catKey = (viewerName == "BuffBarCooldownViewer") and "TrackedBar" or "TrackedBuff"
+            local catID = (viewerName == "BuffBarCooldownViewer")
+                and ((catEnum and catEnum.TrackedBar) or 3)
+                or ((catEnum and catEnum.TrackedBuff) or 2)
+            AppendEntry(cooldownID, catKey, catID, true, false, false, true, info)
         end
     end
 
@@ -1099,7 +1162,7 @@ function NS.IsSelfBuffWatched(entry)
 end
 
 -- Add/Remove/Toggle/Talent/Combat helpers for player selfBuffList
-function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, showInCombat)
+function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, combatMode)
     if not NS.db or not nameOrID then
         return false
     end
@@ -1109,7 +1172,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, showInCombat)
     end
     local trig = NormalizeTrigger(trigger)
     local ruleTalent = (type(talent) == "string" and talent ~= "") and talent or "all"
-    local showCombat = NormalizeShowInCombat(showInCombat)
+    local cMode = NormalizeCombatMode(combatMode)
 
     for _, existing in ipairs(NS.db.selfBuffList) do
         local existingKey = ExtractBuffSpec(existing)
@@ -1118,7 +1181,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, showInCombat)
         end
     end
 
-    table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent, showInCombat = showCombat })
+    table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent, combatMode = cMode })
 
     if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
         NS.SyncWatchListToCDM(true)
@@ -1136,9 +1199,9 @@ function NS.SetSelfBuffTrigger(nameOrID, trigger)
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     local trig = NormalizeTrigger(trigger)
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, _, talent, showInCombat = ExtractBuffSpec(item)
+        local key, _, talent, combatMode = ExtractBuffSpec(item)
         if key == val then
-            NS.db.selfBuffList[i] = { key = key, trigger = trig, talent = talent, showInCombat = showInCombat }
+            NS.db.selfBuffList[i] = { key = key, trigger = trig, talent = talent, combatMode = combatMode }
             NS.RebuildTrackedEntries()
             return true, trig
         end
@@ -1152,10 +1215,10 @@ function NS.ToggleSelfBuffTrigger(nameOrID)
     end
     local val = tostring(nameOrID):match("^%s*(.-)%s*$")
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, curTrigger, talent, showInCombat = ExtractBuffSpec(item)
+        local key, curTrigger, talent, combatMode = ExtractBuffSpec(item)
         if key == val then
             local nextTrigger = (curTrigger == "present") and "missing" or "present"
-            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger, talent = talent, showInCombat = showInCombat }
+            NS.db.selfBuffList[i] = { key = key, trigger = nextTrigger, talent = talent, combatMode = combatMode }
             NS.RebuildTrackedEntries()
             return true, nextTrigger
         end
@@ -1163,47 +1226,50 @@ function NS.ToggleSelfBuffTrigger(nameOrID)
     return false
 end
 
-function NS.GetSelfBuffShowInCombat(entryOrKey)
+function NS.GetSelfBuffCombatMode(entryOrKey)
     if not NS.db or not NS.db.selfBuffList or not entryOrKey then
-        return true
+        return "always"
     end
     local isEntry = type(entryOrKey) == "table"
     local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
     for _, item in ipairs(NS.db.selfBuffList) do
-        local key, _, _, showInCombat = ExtractBuffSpec(item)
+        local key, _, _, combatMode = ExtractBuffSpec(item)
         if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
-            return showInCombat
+            return combatMode
         end
     end
-    return true
+    return "always"
 end
+NS.GetSelfBuffShowInCombat = NS.GetSelfBuffCombatMode
 
-function NS.SetSelfBuffShowInCombat(entryOrKey, showInCombat)
+function NS.SetSelfBuffCombatMode(entryOrKey, combatMode)
     if not NS.db or not NS.db.selfBuffList or not entryOrKey then
         return false
     end
-    local showCombat = NormalizeShowInCombat(showInCombat)
+    local cMode = NormalizeCombatMode(combatMode)
     local isEntry = type(entryOrKey) == "table"
     local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
     local updated = false
     for i, item in ipairs(NS.db.selfBuffList) do
         local key, curTrigger, curTalent = ExtractBuffSpec(item)
         if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
-            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = curTalent, showInCombat = showCombat }
+            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = curTalent, combatMode = cMode }
             updated = true
         end
     end
     if updated then
         NS.RebuildTrackedEntries()
-        return true, showCombat
+        return true, cMode
     end
     return false
 end
+NS.SetSelfBuffShowInCombat = NS.SetSelfBuffCombatMode
 
-function NS.ToggleSelfBuffShowInCombat(entryOrKey)
-    local cur = NS.GetSelfBuffShowInCombat(entryOrKey)
-    return NS.SetSelfBuffShowInCombat(entryOrKey, not cur)
+function NS.CycleSelfBuffCombatMode(entryOrKey)
+    local cur = NS.GetSelfBuffCombatMode(entryOrKey)
+    return NS.SetSelfBuffCombatMode(entryOrKey, GetNextCombatMode(cur))
 end
+NS.ToggleSelfBuffShowInCombat = NS.CycleSelfBuffCombatMode
 
 function NS.GetSelfBuffTalent(entryOrKey)
     if not NS.db or not NS.db.selfBuffList or not entryOrKey then
@@ -1229,9 +1295,9 @@ function NS.SetSelfBuffTalent(entryOrKey, talent)
     local val = (not isEntry) and tostring(entryOrKey):match("^%s*(.-)%s*$") or nil
     local updated = false
     for i, item in ipairs(NS.db.selfBuffList) do
-        local key, curTrigger, _, showInCombat = ExtractBuffSpec(item)
+        local key, curTrigger, _, combatMode = ExtractBuffSpec(item)
         if (isEntry and MatchesWatchList(entryOrKey, { key })) or (not isEntry and key == val) then
-            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = ruleTalent, showInCombat = showInCombat }
+            NS.db.selfBuffList[i] = { key = key, trigger = curTrigger, talent = ruleTalent, combatMode = combatMode }
             updated = true
         end
     end
@@ -1320,7 +1386,10 @@ local function SetCooldownCategorySafe(settings, dp, lm, cooldownID, targetCat)
     return false, "no_setter", nil
 end
 
--- Helper to commit/save CDM layout changes cleanly
+-- Helper to commit/save CDM layout changes cleanly.
+-- IMPORTANT: Never call BuffIconCooldownViewer:RefreshLayout() or BuffBarCooldownViewer:RefreshLayout()
+-- directly from addon code — doing so taints Blizzard's CooldownViewer item frames and causes
+-- secret-value boolean test errors in CooldownViewerItemData.lua during combat!
 local function CommitCDMLayoutChanges(settings, dp, lm)
     if dp and type(dp.MarkDirty) == "function" then
         pcall(dp.MarkDirty, dp)
@@ -1331,16 +1400,6 @@ local function CommitCDMLayoutChanges(settings, dp, lm)
         pcall(lm.SaveLayouts, lm)
     elseif lm and type(lm.SaveCurrentLayout) == "function" then
         pcall(lm.SaveCurrentLayout, lm)
-    end
-
-    if settings and type(settings.RefreshLayout) == "function" then
-        pcall(settings.RefreshLayout, settings)
-    end
-    if BuffIconCooldownViewer and type(BuffIconCooldownViewer.RefreshLayout) == "function" then
-        pcall(BuffIconCooldownViewer.RefreshLayout, BuffIconCooldownViewer)
-    end
-    if BuffBarCooldownViewer and type(BuffBarCooldownViewer.RefreshLayout) == "function" then
-        pcall(BuffBarCooldownViewer.RefreshLayout, BuffBarCooldownViewer)
     end
 end
 
@@ -1392,7 +1451,7 @@ function NS.SyncWatchListToCDM(silent, retryID)
     local trackedBuffCat = (catEnum and catEnum.TrackedBuff) or 2
     local hiddenAuraCat = (catEnum and (catEnum.HiddenAura or catEnum.HiddenPassive)) or -2
 
-    local catalog = NS.GetAllCatalogAuras()
+    local catalog = NS.GetAllCatalogAuras(false, true)
     local watchList = (NS.db and NS.db.watchList) or {}
     local selfBuffList = (NS.db and NS.db.selfBuffList) or {}
     local anyChanged = false
@@ -1479,7 +1538,7 @@ function NS.SyncWatchListToCDM(silent, retryID)
 
     if next(pending) then
         local tracked = {}
-        for _, entry in ipairs(NS.GetAllCatalogAuras(true)) do
+        for _, entry in ipairs(NS.GetAllCatalogAuras(true, true)) do
             if entry.isTracked then tracked[entry.cooldownID] = true end
         end
         for id, name in pairs(pending) do
@@ -1499,6 +1558,10 @@ function NS.SyncWatchListToCDM(silent, retryID)
     end
     if #result.unsynced > 0 then
         table.insert(parts, "已从冷却设置移出: " .. table.concat(result.unsynced, "、"))
+    end
+    if anyChanged then
+        NS.cdmSyncNeedsReload = true
+        table.insert(parts, "为避免战斗中暴雪冷却管理器污染报错，建议 /reload 重载界面")
     end
     if #result.synced == 0 and #result.unsynced == 0 and #result.alreadySynced > 0 and #result.failed == 0 then
         table.insert(parts, string.format("全部 %d 项冷却管理器技能已启用", #result.alreadySynced))
@@ -1533,11 +1596,8 @@ function NS.ReadItemActiveState(item)
         return false, false, "nil_item"
     end
 
-    -- 1. Direct isActive / IsActive check if provided by Blizzard mixin
+    -- 1. Direct raw isActive field check (never call Blizzard Lua method item:IsActive())
     local okActive, isActiveVal = pcall(function()
-        if item.IsActive then
-            return item:IsActive()
-        end
         return item.isActive
     end)
     if okActive and isActiveVal ~= nil then
@@ -1623,7 +1683,25 @@ local function HookItemFrame(item)
     end
 end
 
--- Hook viewer frames safely
+-- Hook viewer frames safely (defer layout rebuilds to next frame to stay out of Blizzard's execution stack)
+local rebuildScheduled = false
+local function ScheduleRebuildTrackedEntries()
+    if rebuildScheduled then
+        return
+    end
+    if C_Timer and C_Timer.After then
+        rebuildScheduled = true
+        C_Timer.After(0, function()
+            rebuildScheduled = false
+            NS.RebuildTrackedEntries()
+            NS.ApplyNativeCDMVisibility()
+        end)
+    else
+        NS.RebuildTrackedEntries()
+        NS.ApplyNativeCDMVisibility()
+    end
+end
+
 function NS.HookCooldownViewers()
     for _, v in ipairs(GetAuraViewers()) do
         local viewer = v.frame
@@ -1635,7 +1713,7 @@ function NS.HookCooldownViewers()
             end
 
             local function OnViewerLayoutUpdated()
-                NS.RebuildTrackedEntries()
+                ScheduleRebuildTrackedEntries()
             end
 
             if type(viewer.RefreshLayout) == "function" then
@@ -1818,7 +1896,7 @@ function NS.UpdateActiveStates()
     local needCDM = checkTarget
     if not needCDM and checkSelf then
         for _, sb in ipairs(NS.trackedSelfBuffs) do
-            if sb.sourceType == "cdm" and not (inCombat and sb.showInCombat == false) then
+            if sb.sourceType == "cdm" and ShouldShowBuffForCombatState(sb.combatMode, inCombat) then
                 needCDM = true
                 break
             end
@@ -1940,7 +2018,7 @@ function NS.UpdateActiveStates()
     -- 1. Evaluate player self-buffs first (cyan glow when missing, emerald glow when present)
     if checkSelf then
         for _, entry in ipairs(NS.trackedSelfBuffs) do
-            if not (inCombat and entry.showInCombat == false) then
+            if ShouldShowBuffForCombatState(entry.combatMode, inCombat) then
                 table.insert(displayEntries, entry)
                 local activeVal, isSecret, source = NS.CheckPlayerBuffDirect(entry)
                 local hasFrame = false
@@ -2137,9 +2215,9 @@ function NS.PrintDiagnostics()
 
     local buffListSummary = {}
     for _, raw in ipairs(NS.db.selfBuffList or {}) do
-        local key, trig, talent, showInCombat = ExtractBuffSpec(raw)
+        local key, trig, talent, combatMode = ExtractBuffSpec(raw)
         if key ~= "" then
-            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. "/" .. (showInCombat and "战中显示" or "战中隐藏") .. "/" .. NS.GetTalentLabel(talent) .. ")")
+            table.insert(buffListSummary, key .. "(" .. (trig == "present" and "存在时" or "缺少时") .. "/" .. GetCombatModeLabel(combatMode) .. "/" .. NS.GetTalentLabel(talent) .. ")")
         end
     end
     NS.Print(string.format("[当前自身增益追踪] 启用=%s | 触发=%s | 共 %d 项 (selfBuffList=%s):",
@@ -2147,27 +2225,14 @@ function NS.PrintDiagnostics()
     for i, sb in ipairs(NS.trackedSelfBuffs) do
         local activeVal, _, src = NS.CheckPlayerBuffDirect(sb)
         NS.Print(string.format("  %d. %s (trigger=%s combat=%s type=%s cdID=%s active=%s src=%s)",
-            i, sb.name, tostring(sb.trigger or "missing"), tostring(sb.showInCombat ~= false), tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
+            i, sb.name, tostring(sb.trigger or "missing"), GetCombatModeLabel(sb.combatMode), tostring(sb.sourceType), tostring(sb.cooldownID), SafeToString(activeVal), tostring(src)))
     end
 
-    -- 4. Dump CooldownViewerSettings / DataProvider / LayoutManager sync capability
-    local settings, dp, lm = NS.EnsureCooldownSettingsLoaded()
-    local function ListMethods(obj)
-        if not obj then
-            return "nil"
-        end
-        local list = {}
-        for k, v in pairs(obj) do
-            if type(k) == "string" and type(v) == "function" then
-                local kl = k:lower()
-                if kl:find("cat") or kl:find("cool") or kl:find("save") or kl:find("layout") or kl:find("dirty") or kl:find("order") or kl:find("refresh") then
-                    table.insert(list, k)
-                end
-            end
-        end
-        table.sort(list)
-        return #list > 0 and table.concat(list, ", ") or "(none)"
-    end
+    -- 4. Dump CooldownViewerSettings / catalog summary without invoking GetDataProvider (taint-safe)
+    local settings = CooldownViewerSettings
+    local liveSet, hasLive = CollectLiveViewerCooldownIDs()
+    local liveCount = 0
+    for _ in pairs(liveSet) do liveCount = liveCount + 1 end
     local catalog = NS.GetAllCatalogAuras()
     local hiddenCount = 0
     for _, e in ipairs(catalog) do
@@ -2175,10 +2240,8 @@ function NS.PrintDiagnostics()
             hiddenCount = hiddenCount + 1
         end
     end
-    NS.Print(string.format("[冷却设置同步诊断] Settings=%s | DP=%s | LM=%s | 光环库总数=%d(未追踪=%d)",
-        tostring(settings ~= nil), tostring(dp ~= nil), tostring(lm ~= nil), #catalog, hiddenCount))
-    NS.Print("  DP方法: " .. ListMethods(dp))
-    NS.Print("  LM方法: " .. ListMethods(lm))
+    NS.Print(string.format("[冷却设置诊断] SettingsLoaded=%s | 实时框体项=%d(hasLive=%s) | 光环库总数=%d(未追踪=%d) | 需重载=%s",
+        tostring(settings ~= nil), liveCount, tostring(hasLive), #catalog, hiddenCount, tostring(NS.cdmSyncNeedsReload == true)))
 end
 
 -- Event driver + lightweight combat/target polling safety net
@@ -2303,7 +2366,7 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
         NS.Print("  /faw addbuff [missing|present] <技能名或ID> - 添加自身增益提醒（默认缺少时，可加 present/存在）")
         NS.Print("  /faw addpresent <技能名或ID> - 添加自身增益“存在时提醒”（如 /faw addpresent 暗影冥思）")
         NS.Print("  /faw removebuff <技能名或ID> - 移除自身增益提醒")
-        NS.Print("  /faw buffcombat <技能名或ID> [on|off] - 设置单个自身增益在战斗中是否展示提示")
+        NS.Print("  /faw buffcombat <技能名或ID> [always|combat|nocombat] - 设置单个自身增益展示时机（都显示/仅战斗中/仅非战斗）")
         NS.Print("  /faw talent <技能名或ID> [all|current] - 切换规则生效天赋（全天赋/仅当前天赋）")
         NS.Print("  /faw selfbuff - 开启/关闭自身增益提醒")
         NS.Print("  /faw mode list|auto - 切换模式（list=按勾选列表，auto=自动追踪CDM全部目标减益）")
@@ -2367,9 +2430,9 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
             NS.Print("  (空)")
         else
             for i, raw in ipairs(NS.db.selfBuffList) do
-                local key, trig, talent, showInCombat = ExtractBuffSpec(raw)
+                local key, trig, talent, combatMode = ExtractBuffSpec(raw)
                 local trigLabel = (trig == "present") and "存在时提醒" or "缺少时提醒"
-                local combatLabel = showInCombat and "战中显示" or "战中隐藏"
+                local combatLabel = GetCombatModeLabel(combatMode)
                 local stateTag = NS.IsTalentMatched(talent) and "生效" or "非当前天赋"
                 NS.Print(string.format("  %d. %s [%s / %s / %s · %s]", i, key, trigLabel, combatLabel, NS.GetTalentLabel(talent), stateTag))
             end
@@ -2475,19 +2538,21 @@ SlashCmdList["FOREVERAURAWATCH"] = function(msg)
         local spellKey = (first or ""):match("^%s*(.-)%s*$")
         local modeArg = (second or ""):match("^%s*(.-)%s*$"):lower()
         if spellKey == "" then
-            NS.Print("用法: /faw buffcombat <技能名或ID> [on|off]（省略后缀则切换战斗中是否展示）")
+            NS.Print("用法: /faw buffcombat <技能名或ID> [always|combat|nocombat]（省略后缀则循环切换：都显示 → 仅战斗中 → 仅非战斗）")
             return
         end
-        local updated, finalShow
-        if modeArg == "on" or modeArg == "show" or modeArg == "true" or modeArg == "1" or modeArg == "显示" or modeArg == "开启" then
-            updated, finalShow = NS.SetSelfBuffShowInCombat(spellKey, true)
-        elseif modeArg == "off" or modeArg == "hide" or modeArg == "false" or modeArg == "0" or modeArg == "隐藏" or modeArg == "关闭" then
-            updated, finalShow = NS.SetSelfBuffShowInCombat(spellKey, false)
+        local updated, finalMode
+        if modeArg == "always" or modeArg == "all" or modeArg == "both" or modeArg == "on" or modeArg == "show" or modeArg == "都显示" or modeArg == "全部" then
+            updated, finalMode = NS.SetSelfBuffCombatMode(spellKey, "always")
+        elseif modeArg == "combat" or modeArg == "in" or modeArg == "战斗" or modeArg == "仅战斗中" or modeArg == "战斗中" then
+            updated, finalMode = NS.SetSelfBuffCombatMode(spellKey, "combat")
+        elseif modeArg == "nocombat" or modeArg == "out" or modeArg == "off" or modeArg == "hide" or modeArg == "非战斗" or modeArg == "仅非战斗" or modeArg == "脱战" then
+            updated, finalMode = NS.SetSelfBuffCombatMode(spellKey, "nocombat")
         else
-            updated, finalShow = NS.ToggleSelfBuffShowInCombat(spellKey)
+            updated, finalMode = NS.CycleSelfBuffCombatMode(spellKey)
         end
         if updated then
-            NS.Print("已将「" .. spellKey .. "」设为：" .. (finalShow and "战斗中显示提示" or "战斗中隐藏提示"))
+            NS.Print("已将「" .. spellKey .. "」设为：" .. GetCombatModeLabel(finalMode))
         else
             NS.Print("未在自身增益列表中找到: " .. spellKey)
         end

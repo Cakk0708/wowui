@@ -5,8 +5,26 @@ local controls = {}
 local rowFrames = {}
 local activeList = "general"
 local pendingBuffTrigger = "missing"
-local pendingBuffShowInCombat = true
+local pendingBuffCombatMode = "always"
 local tabs = {}
+local function FormatCombatModeButtonText(combatMode)
+    local mode = NS.NormalizeCombatMode and NS.NormalizeCombatMode(combatMode) or "always"
+    if mode == "combat" then
+        return "|cffff6666仅战斗中|r"
+    elseif mode == "nocombat" then
+        return "|cffff9944仅非战斗|r"
+    end
+    return "|cff44ee66都显示|r"
+end
+local function FormatCombatModeDesc(combatMode)
+    local mode = NS.NormalizeCombatMode and NS.NormalizeCombatMode(combatMode) or "always"
+    if mode == "combat" then
+        return "仅战斗中显示（脱战隐藏）"
+    elseif mode == "nocombat" then
+        return "仅非战斗显示（进战隐藏）"
+    end
+    return "战斗中与非战斗都显示"
+end
 local function CurrentLayout()
     return activeList == "selfBuff" and NS.db.buffBar or NS.db
 end
@@ -145,17 +163,19 @@ local function GetOrCreateRow(scrollChild, index)
     local combatBtn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
     combatBtn:SetSize(68, 20)
     combatBtn:SetPoint("RIGHT", triggerBtn, "LEFT", -4, 0)
-    combatBtn:SetText("战中显示")
+    combatBtn:SetText("都显示")
     combatBtn:Hide()
     combatBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("战斗中展示设置", 0.27, 0.87, 1)
-        if self._showInCombat then
-            GameTooltip:AddLine("当前：战斗中正常展示提醒", 0.27, 0.93, 0.4)
+        GameTooltip:AddLine("展示时机设置", 0.27, 0.87, 1)
+        if self._combatMode == "combat" then
+            GameTooltip:AddLine("当前：仅战斗中显示（脱战后隐藏）", 1, 0.4, 0.4)
+        elseif self._combatMode == "nocombat" then
+            GameTooltip:AddLine("当前：仅非战斗显示（进入战斗后隐藏）", 1, 0.6, 0.27)
         else
-            GameTooltip:AddLine("当前：进入战斗后隐藏提醒", 1, 0.6, 0.27)
+            GameTooltip:AddLine("当前：战斗中与非战斗都显示", 0.27, 0.93, 0.4)
         end
-        GameTooltip:AddLine("点击切换该增益在战斗中是否展示提示", 0.85, 0.85, 0.85)
+        GameTooltip:AddLine("点击循环切换：都显示 → 仅战斗中 → 仅非战斗", 0.85, 0.85, 0.85)
         GameTooltip:Show()
     end)
     combatBtn:SetScript("OnLeave", function()
@@ -283,7 +303,7 @@ local function BuildSelfBuffDisplayItems()
     end
 
     for _, raw in ipairs((NS.db and NS.db.selfBuffList) or {}) do
-        local key, trigger, talent, showInCombat = NS.ExtractBuffSpec(raw)
+        local key, trigger, talent, combatMode = NS.ExtractBuffSpec(raw)
         if key ~= "" then
             local entry = trackedByKey[key]
             local spellID = tonumber(key)
@@ -297,7 +317,7 @@ local function BuildSelfBuffDisplayItems()
                 rawKey = key,
                 trigger = trigger,
                 talent = talent,
-                showInCombat = showInCombat,
+                combatMode = combatMode,
                 name = name,
                 icon = icon,
                 entry = entry,
@@ -369,7 +389,7 @@ function NS.RefreshConfigWindow(statusOverride)
         controls.addTriggerBtn:Show()
         controls.addTriggerBtn:SetText(pendingBuffTrigger == "present" and "|cff44ee66存在时|r" or "|cff44ddff缺少时|r")
         controls.addCombatBtn:Show()
-        controls.addCombatBtn:SetText(pendingBuffShowInCombat and "|cff44ee66战中显示|r" or "|cffff9944战中隐藏|r")
+        controls.addCombatBtn:SetText(FormatCombatModeButtonText(pendingBuffCombatMode))
         controls.addBtn:ClearAllPoints()
         controls.addBtn:SetPoint("LEFT", controls.addCombatBtn, "RIGHT", 10, 0)
     else
@@ -535,13 +555,12 @@ function NS.RefreshConfigWindow(statusOverride)
 
             row.combatBtn:ClearAllPoints()
             row.combatBtn:SetPoint("RIGHT", row.triggerBtn, "LEFT", -4, 0)
-            row.combatBtn._showInCombat = item.showInCombat
-            row.combatBtn:SetText(item.showInCombat and "|cff44ee66战中显示|r" or "|cffff9944战中隐藏|r")
+            row.combatBtn._combatMode = item.combatMode
+            row.combatBtn:SetText(FormatCombatModeButtonText(item.combatMode))
             row.combatBtn:SetScript("OnClick", function()
-                local ok, nextShow = NS.ToggleSelfBuffShowInCombat(item.rawKey)
+                local ok, nextMode = NS.CycleSelfBuffCombatMode(item.rawKey)
                 if ok then
-                    local modeText = nextShow and "战斗中显示提示" or "战斗中隐藏提示"
-                    NS.RefreshConfigWindow("已将「" .. item.name .. "」设为" .. modeText)
+                    NS.RefreshConfigWindow("已将「" .. item.name .. "」设为" .. FormatCombatModeDesc(nextMode))
                 end
             end)
             row.combatBtn:Show()
@@ -891,13 +910,11 @@ local function CreateConfigWindow()
     local addCombatBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
     addCombatBtn:SetSize(74, 24)
     addCombatBtn:SetPoint("LEFT", addTriggerBtn, "RIGHT", 6, 0)
-    addCombatBtn:SetText("|cff44ee66战中显示|r")
+    addCombatBtn:SetText("|cff44ee66都显示|r")
     addCombatBtn:Hide()
     addCombatBtn:SetScript("OnClick", function()
-        pendingBuffShowInCombat = not pendingBuffShowInCombat
-        NS.RefreshConfigWindow(pendingBuffShowInCombat
-            and "新增自身增益默认设为「战斗中显示提示」"
-            or "新增自身增益默认设为「战斗中隐藏提示」")
+        pendingBuffCombatMode = NS.GetNextCombatMode and NS.GetNextCombatMode(pendingBuffCombatMode) or "always"
+        NS.RefreshConfigWindow("新增自身增益默认设为「" .. FormatCombatModeDesc(pendingBuffCombatMode) .. "」")
     end)
     controls.addCombatBtn = addCombatBtn
 
@@ -908,7 +925,7 @@ local function CreateConfigWindow()
         end
         local added, sync
         if activeList == "selfBuff" then
-            added = NS.AddSelfBuff(txt, false, pendingBuffTrigger, nil, pendingBuffShowInCombat)
+            added = NS.AddSelfBuff(txt, false, pendingBuffTrigger, nil, pendingBuffCombatMode)
         else
             added, sync = NS.AddWatchSpell(txt, false)
         end
@@ -916,7 +933,7 @@ local function CreateConfigWindow()
             addBox:SetText("")
             addBox:ClearFocus()
             local trigLabel = (pendingBuffTrigger == "present") and "存在时" or "缺少时"
-            local combatLabel = pendingBuffShowInCombat and "战中显示" or "战中隐藏"
+            local combatLabel = NS.GetCombatModeLabel and NS.GetCombatModeLabel(pendingBuffCombatMode) or "都显示"
             local message = activeList == "selfBuff"
                 and ("已添加自身增益提醒（" .. trigLabel .. " · " .. combatLabel .. "）: " .. txt)
                 or (sync and sync.message or ("已加入监控列表 " .. txt))

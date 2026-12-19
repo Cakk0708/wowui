@@ -1,11 +1,11 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.0.0"
+NS.VERSION = "1.0.1"
 
 NS.DEFAULTS = {
     enabled = true,
-    captureLuaErrors = true,
+    captureLuaErrors = false,
     chatNotify = true,
     onlyForeverFilter = false,
     maxLogs = 100,
@@ -22,6 +22,32 @@ local ringHead = 0
 local ringCount = 0
 local lastEventThrottle = {}
 local lastChatAlert = {}
+local pendingUIRefresh = false
+
+local function ScheduleUIRefresh()
+    if pendingUIRefresh then
+        return
+    end
+    if C_Timer and C_Timer.After then
+        pendingUIRefresh = true
+        C_Timer.After(0, function()
+            pendingUIRefresh = false
+            if NS.UpdateMinimapButtonBadge then
+                NS.UpdateMinimapButtonBadge()
+            end
+            if NS.RefreshUI then
+                NS.RefreshUI()
+            end
+        end)
+    else
+        if NS.UpdateMinimapButtonBadge then
+            NS.UpdateMinimapButtonBadge()
+        end
+        if NS.RefreshUI then
+            NS.RefreshUI()
+        end
+    end
+end
 
 --------------------------------------------------------------------------------
 -- Safe Helpers (12.x / Forever 16001 Secret-Value Safe)
@@ -144,6 +170,10 @@ function NS.GetTaintLogLevel()
 end
 
 function NS.SetTaintLogLevel(level)
+    if GetInCombat() then
+        NS.Print("战斗中禁止修改 taintLog，请脱战后再切换。")
+        return false
+    end
     level = tonumber(level)
     if level == nil or level < 0 or level > 2 then
         return false
@@ -315,12 +345,7 @@ local function RecordIncident(kind, addonName, funcOrMsg, stackText, extraSnapsh
             end
         end
 
-        if NS.UpdateMinimapButtonBadge then
-            NS.UpdateMinimapButtonBadge()
-        end
-        if NS.RefreshUI then
-            NS.RefreshUI()
-        end
+        ScheduleUIRefresh()
     end)
     inCapture = false
     return ok
@@ -411,6 +436,8 @@ end
 --------------------------------------------------------------------------------
 -- Optional Safe Lua Error Hook (Preserves Original Handler)
 --------------------------------------------------------------------------------
+-- Opt-in Lua Error Hook (only installed when user explicitly enables captureLuaErrors,
+-- avoiding unnecessary replacement of Blizzard's global error handler by default)
 local errorHookInstalled = false
 local function InstallLuaErrorHook()
     if errorHookInstalled or not geterrorhandler or not seterrorhandler then
@@ -429,6 +456,12 @@ local function InstallLuaErrorHook()
             return prevHandler(errMsg)
         end
     end)
+end
+
+function NS.EnsureLuaErrorHook()
+    if NS.db and NS.db.captureLuaErrors then
+        InstallLuaErrorHook()
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -475,13 +508,13 @@ end
 driver:SetScript("OnEvent", function(_, event, arg1, arg2)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         NS.InitDB()
-        InstallLuaErrorHook()
+        NS.EnsureLuaErrorHook()
         return
     elseif event == "PLAYER_LOGIN" then
         if not NS.db then
             NS.InitDB()
         end
-        InstallLuaErrorHook()
+        NS.EnsureLuaErrorHook()
         PushRingEvent("PLAYER_LOGIN", "taintLog=" .. tostring(NS.GetTaintLogLevel()))
         return
     elseif event == "ADDON_ACTION_BLOCKED" then

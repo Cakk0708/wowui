@@ -175,8 +175,10 @@ local function CreateMinimapButton()
         GameTooltip:AddLine("左键拖动：沿小地图边缘移动图标", 0.7, 0.85, 1)
         GameTooltip:Show()
     end)
-    btn:SetScript("OnLeave", function()
-        GameTooltip:Hide()
+    btn:SetScript("OnLeave", function(self)
+        if GameTooltip and GameTooltip.IsOwned and GameTooltip:IsOwned(self) then
+            GameTooltip:Hide()
+        end
     end)
 
     minimapBtn = btn
