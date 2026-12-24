@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: ForeverTargetSupportLocale
+## Title-zhCN: ForeverTargetSupport 中文语言扩展
+## Title-zhTW: ForeverTargetSupport 中文語言擴展
+## Notes: Non-invasive Chinese localization and language switcher (Auto / Chinese / English) for Forever Target Support.
+## Notes-zhCN: 为 Forever Target Support 无侵入补充简体中文配置菜单、预览/弹窗/提示汉化与语言切换（默认自动识别客户端语言）。
+## Notes-zhTW: 為 Forever Target Support 無侵入補充簡體中文配置選單、預覽/彈窗/提示漢化與語言切換（預設自動識別客戶端語言）。
+## Author: wowui
+## Version: 1.1.0
+## Dependencies: ForeverTargetSupport
+## SavedVariables: ForeverTargetSupportLocaleDB
+
+Locale.lua
+Core.lua
+UI.lua
