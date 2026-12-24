@@ -31,6 +31,14 @@ local GLOBAL_WATCH_LIST = {
     "MainMenuBar",
     "ActionButton1",
     "OverrideActionBar",
+    -- Native chat tab selection and gamepad focus handoff
+    "GENERAL_CHAT_DOCK",
+    "SELECTED_CHAT_FRAME",
+    "FCFDock_SelectWindow",
+    "FCFDock_UpdateTabs",
+    "FCF_CheckShowChatFrame",
+    "FCF_Tab_OnClick",
+    "FCF_OpenTemporaryWindow",
     -- Forever GamePad & shared callback systems
     "FrameControlsManager",
     "InputBindingManager",
@@ -52,6 +60,7 @@ local FRAME_FIELD_WATCH_LIST = {
     { name = "WatchFrame", maxKeys = 180 },
     { name = "UIParentRightManagedFrameContainer", maxKeys = 160 },
     { name = "EditModeManagerFrame", maxKeys = 160 },
+    { name = "GENERAL_CHAT_DOCK", maxKeys = 120 },
     -- Menus & dialogs
     { name = "SettingsPanel", maxKeys = 180 },
     { name = "GameMenuFrame", maxKeys = 120 },
@@ -199,6 +208,34 @@ function NS.RunTaintScan(filterText)
                 end
             end)
         end
+    end
+
+    -- Check only navigation fields. Avoid reading messages or edit box contents.
+    local dock = GENERAL_CHAT_DOCK
+    local frames = dock and dock.DOCKED_CHAT_FRAMES
+    if type(frames) == "table" then
+        local function checkFields(frame, label, keys)
+            if not frame then return end
+            for _, key in ipairs(keys) do
+                totalChecked = totalChecked + 1
+                local secure, owner = SafeIsSecureField(frame, key)
+                if not secure then AddFinding(label .. "." .. key, owner, "frame") end
+            end
+        end
+        pcall(function()
+            for index, frame in ipairs(frames) do
+                local secure, owner = SafeIsSecureField(frames, index)
+                totalChecked = totalChecked + 1
+                if not secure then
+                    AddFinding("GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES[" .. index .. "]", owner, "frame")
+                end
+                local name = frame:GetName()
+                if name then
+                    checkFields(frame, name, {"SetGamepadFocus", "isDocked", "dock", "editBox", "ScrollToBottom"})
+                    checkFields(_G[name .. "Tab"], name .. "Tab", {"mouseOverAlpha", "noMouseAlpha", "selected"})
+                end
+            end
+        end)
     end
 
     -- Sort grouped addons by finding count descending

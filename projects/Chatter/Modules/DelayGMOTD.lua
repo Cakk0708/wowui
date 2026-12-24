@@ -1,3 +1,8 @@
+local addon, private = ...
+local Chatter = LibStub("AceAddon-3.0"):GetAddon(addon, true)
+-- Do not RawHook ChatFrame1.AddMessage at file load time on Forever.
+if Chatter and Chatter.IsForever() then return end
+
 local frame = CreateFrame("Frame")
 
 LibStub("AceHook-3.0"):Embed(frame)
@@ -44,7 +49,6 @@ frame:SetScript("OnUpdate", function(self, expired)
 	if delay<0 then
 		self:UnhookAll()
 		self:Hide()
-		local gmotd = GetGuildRosterMOTD()
 		if gmotdData then
 			local r,g,b = GetMessageTypeColor("GUILD")
 			ChatFrame1:AddMessage(gmotdData, r, g, b)

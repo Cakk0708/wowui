@@ -1,6 +1,12 @@
 local _, NS = ...
 local previews = {}
 
+local function ShouldAlert(trigger, state)
+    if not state or state.suppressed then return false end
+    if trigger == "present" then return state.active == true end
+    return state.active == false
+end
+
 local function CreateBar(kind, prefix, label, samples)
     local layout
     -- Root container parented to UIParent (non-secure, zero taint)
@@ -272,18 +278,11 @@ local function CreateBar(kind, prefix, label, samples)
                         slot:SetAlpha(0)
                     end
                 else
-                    local isActive = (st and st.active == true)
-                    local shouldAlert = (trigger == "present") and isActive or (not isActive)
-                    slot:SetAlpha(shouldAlert and 1 or 0)
+                    slot:SetAlpha(ShouldAlert(trigger, st) and 1 or 0)
                 end
                 table.insert(visibleIndices, i)
             else
-                local shouldAlert = false
-                if not (st and st.suppressed) then
-                    local isActive = (st and st.active == true)
-                    shouldAlert = (trigger == "present") and isActive or (not isActive)
-                end
-                if shouldAlert then
+                if ShouldAlert(trigger, st) then
                     slot:SetAlpha(1)
                     slot:Show()
                     StartSlotGlow(slot)

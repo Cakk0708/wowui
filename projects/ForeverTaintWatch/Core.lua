@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.0.1"
+NS.VERSION = "1.0.4"
 
 NS.DEFAULTS = {
     enabled = true,
@@ -356,6 +356,7 @@ function NS.ClearLogs()
         NS.InitDB()
     end
     NS.db.logs = {}
+    NS.db.chatPages = {}
     lastChatAlert = {}
     if NS.UpdateMinimapButtonBadge then
         NS.UpdateMinimapButtonBadge()
@@ -495,6 +496,37 @@ for _, ev in ipairs(CONTEXT_EVENTS) do
     pcall(driver.RegisterEvent, driver, ev)
 end
 
+-- A lost binding can leave a tab visible without raising ADDON_ACTION_BLOCKED.
+-- Observe completed selections only. Never take focus or dispatch clicks.
+local function RecordChatPage(phase)
+    if not NS.db or not NS.db.enabled then return end
+    local dock = GENERAL_CHAT_DOCK
+    if not dock or not dock.DOCKED_CHAT_FRAMES then return end
+    local pages = {}
+    for _, frame in ipairs(dock.DOCKED_CHAT_FRAMES) do
+        local id = frame:GetID()
+        if not IsSecret(id) and type(id) == "number" then
+            pages[#pages + 1] = (frame:IsShown() and "*" or "") .. id
+        end
+    end
+    local function binding(key)
+        if not GetBindingAction then return "?" end
+        local ok, action = pcall(GetBindingAction, key, true)
+        if not ok or IsSecret(action) or type(action) ~= "string" then return "?" end
+        if action == "CLICK InputFunctionBindingButton_" .. key .. ":LeftButton" then
+            return "原生输入按钮"
+        end
+        return action ~= "" and action or "-"
+    end
+    local detail = phase .. " " .. table.concat(pages, "/") .. " LB=" .. binding("PADLSHOULDER")
+        .. " RB=" .. binding("PADRSHOULDER")
+    PushRingEvent("CHAT_PAGE", detail)
+    local history = NS.db.chatPages or {}
+    NS.db.chatPages = history
+    history[#history + 1] = NowWall() .. " " .. detail
+    if #history > 12 then table.remove(history, 1) end
+end
+
 local function CaptureQuickSnapshot()
     if NS.db and NS.db.snapshotOnBlock and NS.RunQuickTaintSnapshot then
         local ok, snap = pcall(NS.RunQuickTaintSnapshot)
@@ -515,6 +547,20 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2)
             NS.InitDB()
         end
         NS.EnsureLuaErrorHook()
+        if hooksecurefunc and type(FCFDock_SelectWindow) == "function" then
+            local selection = 0
+            hooksecurefunc("FCFDock_SelectWindow", function()
+                if not NS.db.enabled then return end
+                selection = selection + 1
+                local current = selection
+                pcall(RecordChatPage, "切页")
+                if C_Timer and C_Timer.After then
+                    C_Timer.After(0.3, function()
+                        if selection == current then pcall(RecordChatPage, "稳定后") end
+                    end)
+                end
+            end)
+        end
         PushRingEvent("PLAYER_LOGIN", "taintLog=" .. tostring(NS.GetTaintLogLevel()))
         return
     elseif event == "ADDON_ACTION_BLOCKED" then
@@ -609,18 +655,23 @@ SlashCmdList["FOREVERTAINTWATCH"] = function(rawMsg)
                 end
             end
         end
+    elseif cmd == "pages" then
+        NS.Print("最近聊天分页（* 表示显示，- 表示无绑定，? 表示无法读取）")
+        for _, line in ipairs(NS.db.chatPages or {}) do NS.Print(line) end
     elseif cmd == "taintlog" then
         if rest == "" then
-            NS.Print(string.format("当前暴雪原生 taintLog 级别 = %d（日志文件：_forever_/Logs/taint.log）。用法：/ftw taintlog 0|1|2", NS.GetTaintLogLevel()))
+            NS.Print(string.format("当前暴雪原生 taintLog 级别 = %d（日志文件：_forever_/Logs/taint.log）。可用级别为 0、1、2", NS.GetTaintLogLevel()))
         else
             local lv = tonumber(rest)
-            if lv and NS.SetTaintLogLevel(lv) then
+            if lv ~= 0 and lv ~= 1 and lv ~= 2 then
+                NS.Print("无效级别，请输入 0、1 或 2。")
+            elseif NS.SetTaintLogLevel(lv) and NS.GetTaintLogLevel() == lv then
                 NS.Print(string.format("已将暴雪原生 taintLog 设为 %d（建议 /reload 后复现；排查完毕后设回 0）。", lv))
                 if NS.RefreshUI then
                     NS.RefreshUI()
                 end
             else
-                NS.Print("无效级别，请输入 0、1 或 2。")
+                NS.Print("未能确认修改，当前 taintLog = " .. NS.GetTaintLogLevel())
             end
         end
     elseif cmd == "clear" then
@@ -645,7 +696,8 @@ SlashCmdList["FOREVERTAINTWATCH"] = function(rawMsg)
         NS.Print("  /ftw scan [关键词] - 主动扫描暴雪 UI 污染（可选按插件名筛选）")
         NS.Print("  /ftw base         - 记录当前污染基线")
         NS.Print("  /ftw diff         - 对比基线，找出刚刚操作新增的污染")
-        NS.Print("  /ftw taintlog 0|1|2 - 查看或设置暴雪原生 taintLog 级别")
+        NS.Print("  /ftw pages - 查看最近聊天分页及 LB/RB 绑定")
+        NS.Print("  /ftw taintlog - 查看当前级别，后加 0 关闭、1 简要、2 详细")
         NS.Print("  /ftw clear        - 清空历史日志")
         NS.Print("  /ftw minimap      - 显示 / 隐藏小地图图标")
         NS.Print("  /ftw status       - 查看监控状态")

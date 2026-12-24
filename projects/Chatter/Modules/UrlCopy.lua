@@ -142,7 +142,9 @@ do
 		for _,event in ipairs(events) do
 			Chatter.AddMessageEventFilter(event, self.filterFunc)
 		end
-		if _G.ItemRefTooltip then
+		if _G.SetItemRef then
+			self:SecureHook("SetItemRef", "OnSetItemRef")
+		elseif _G.ItemRefTooltip then
 			self:RawHook(_G.ItemRefTooltip, "SetHyperlink", true)
 		end
     end
@@ -157,9 +159,13 @@ end
 do
 	local tokennum, matchTable = 1, {}
 	mod.filterFunc = function(frame, event, msg, ...)
-		if not msg or Chatter.IsSecretValue(msg) then return false, msg, ... end
+		if not msg or type(msg) ~= "string" or Chatter.IsSecretValue(msg) then return false end
+		local startToken = tokennum
 		for i, v in ipairs(patterns) do
 			msg = gsub(msg, v.pattern, v.matchfunc)
+		end
+		if tokennum == startToken then
+			return false
 		end
 		for k,v in pairs(matchTable) do
 			msg = gsub(msg, k, v)
@@ -247,6 +253,20 @@ do
 			text = text:gsub("^(ts3server://)(.+)", injectCharacterNameForTeamspeak)
 		end
 		return text
+	end
+end
+
+function mod:OnSetItemRef(link)
+	if not self:IsEnabled() or not link or Chatter.IsSecretValue(link) or type(link) ~= "string" then
+		return
+	end
+	if sub(link, 1, 4) == "url:" then
+		local currentLink = sub(link, 5)
+		currentLink = mangleLinkForVoiceChat(currentLink)
+		if Dialog:ActiveDialog("ChatterUrlCopyDialog") then
+			Dialog:Dismiss("ChatterUrlCopyDialog")
+		end
+		Dialog:Spawn("ChatterUrlCopyDialog", {url=currentLink})
 	end
 end
 

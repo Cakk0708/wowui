@@ -39,14 +39,18 @@ end
 function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetJustifyH(self.db.profile["FRAME_" .. i] or "LEFT")
+		if cf and cf.SetJustifyH then
+			cf:SetJustifyH(self.db.profile["FRAME_" .. i] or "LEFT")
+		end
 	end
 end
 
 function mod:OnDisable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetJustifyH("LEFT")
+		if cf and cf.SetJustifyH then
+			cf:SetJustifyH("LEFT")
+		end
 	end
 end
 

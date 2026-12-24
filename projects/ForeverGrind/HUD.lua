@@ -13,65 +13,159 @@ local function GetHUDWidth()
     return math.max(220, math.min(600, w))
 end
 local detailFrame
+local confirmDialog
 
--- StaticPopup for safe session reset confirmation
-StaticPopupDialogs["FOREVERGRIND_CONFIRM_RESET"] = {
-    text = "确定要重置本次刷怪统计数据吗？（时长、击杀、经验和掉落汇总将被清空）",
-    button1 = "确定重置",
-    button2 = "取消",
-    OnAccept = function()
-        NS.ResetSession()
-        NS.Print("已重置本次刷怪统计")
-    end,
-    timeout = 0,
-    whileDead = true,
-    hideOnEscape = true,
-    preferredIndex = 3,
-}
+-- Keep confirmation and dismissal local to the addon.
+local function CloseConfirmDialog(f, callback)
+    f._mode = nil
+    f._onAccept = nil
+    f._onCancel = nil
+    f:Hide()
+    if callback then
+        callback()
+    end
+end
 
--- StaticPopup for stale session reset prompt when gaining XP after a long gap
-StaticPopupDialogs["FOREVERGRIND_STALE_SESSION"] = {
-    text = "距离上次获取经验已过去 %s。\n当前仍保留旧统计（%s），是否清除旧数据并从本次击杀重新开始？",
-    button1 = "清除并重新开始",
-    button2 = "保留旧数据",
-    OnAccept = function()
-        if NS.AcceptStaleSessionReset then
-            NS.AcceptStaleSessionReset()
-        end
-    end,
-    OnCancel = function()
-        if NS.DismissStaleSessionReset then
-            NS.DismissStaleSessionReset()
-        end
-    end,
-    OnHide = function()
-        if NS.DismissStaleSessionReset then
-            NS.DismissStaleSessionReset()
-        end
-    end,
-    timeout = 0,
-    whileDead = true,
-    hideOnEscape = true,
-    preferredIndex = 3,
-}
+local function GetOrCreateConfirmDialog()
+    if confirmDialog then
+        return confirmDialog
+    end
+
+    local f = CreateFrame("Frame", "ForeverGrindConfirmDialog", UIParent, "BackdropTemplate")
+    f:SetSize(420, 148)
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+    f:SetFrameStrata("DIALOG")
+    f:SetFrameLevel(100)
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true,
+        tileSize = 32,
+        edgeSize = 16,
+        insets = { left = 4, right = 4, top = 4, bottom = 4 },
+    })
+    f:SetBackdropColor(0.06, 0.08, 0.11, 0.96)
+    f:SetBackdropBorderColor(0.35, 0.55, 0.72, 0.95)
+    f:Hide()
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -12)
+    title:SetPoint("TOPRIGHT", f, "TOPRIGHT", -34, -12)
+    title:SetJustifyH("LEFT")
+    f.title = title
+
+    local closeX = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    closeX:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+    closeX:SetScript("OnClick", function()
+        CloseConfirmDialog(f, f._onCancel)
+    end)
+
+    local div = f:CreateTexture(nil, "ARTWORK")
+    div:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -32)
+    div:SetPoint("TOPRIGHT", f, "TOPRIGHT", -14, -32)
+    div:SetHeight(1)
+    div:SetColorTexture(0.28, 0.45, 0.58, 0.45)
+
+    local msg = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    msg:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -42)
+    msg:SetPoint("TOPRIGHT", f, "TOPRIGHT", -18, -42)
+    msg:SetJustifyH("CENTER")
+    msg:SetJustifyV("TOP")
+    msg:SetSpacing(4)
+    f.msg = msg
+
+    local btnAccept = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnAccept:SetSize(156, 26)
+    btnAccept:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 14)
+    btnAccept:SetScript("OnClick", function()
+        CloseConfirmDialog(f, f._onAccept)
+    end)
+    f.btnAccept = btnAccept
+
+    local btnCancel = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    btnCancel:SetSize(156, 26)
+    btnCancel:SetPoint("BOTTOMLEFT", f, "BOTTOM", 8, 14)
+    btnCancel:SetScript("OnClick", function()
+        CloseConfirmDialog(f, f._onCancel)
+    end)
+    f.btnCancel = btnCancel
+
+    confirmDialog = f
+    return f
+end
+
+local function ShowConfirmDialog(mode, titleText, bodyText, acceptLabel, cancelLabel, onAccept, onCancel)
+    local f = GetOrCreateConfirmDialog()
+    f._mode = mode
+    f._onAccept = onAccept
+    f._onCancel = onCancel
+    f.title:SetText("|cff44ddffForeverGrind|r - " .. (titleText or "提示"))
+    f.msg:SetText(bodyText or "")
+    f.btnAccept:SetText(acceptLabel or "确定")
+    f.btnCancel:SetText(cancelLabel or "取消")
+    local textHeight = f.msg:GetStringHeight() or 36
+    f:SetHeight(math.max(142, math.ceil(textHeight) + 98))
+    f:Show()
+end
 
 function NS.ShowStaleSessionPrompt(gapSeconds, oldKills, oldXP)
     local gapText = NS.FormatGapDuration and NS.FormatGapDuration(gapSeconds) or "较长时间"
     local summary = string.format("%s 击杀 / +%s XP", NS.FormatNumber(oldKills), NS.FormatCompactNumber(oldXP))
-    if StaticPopup_Show then
-        StaticPopup_Show("FOREVERGRIND_STALE_SESSION", gapText, summary)
-    end
+    local body = string.format(
+        "距离上次获取经验已过去 %s。\n当前仍保留旧统计（%s），是否清除旧数据并从本次击杀重新开始？",
+        gapText,
+        summary
+    )
+    ShowConfirmDialog(
+        "stale",
+        "旧统计数据过期提示",
+        body,
+        "清除并重新开始",
+        "保留旧数据",
+        function()
+            if NS.AcceptStaleSessionReset then
+                NS.AcceptStaleSessionReset()
+            end
+        end,
+        function()
+            if NS.DismissStaleSessionReset then
+                NS.DismissStaleSessionReset()
+            end
+        end
+    )
 end
 
 function NS.HideStaleSessionPrompt()
-    if StaticPopup_Visible and StaticPopup_Hide and StaticPopup_Visible("FOREVERGRIND_STALE_SESSION") then
-        StaticPopup_Hide("FOREVERGRIND_STALE_SESSION")
+    if confirmDialog and confirmDialog:IsShown() and confirmDialog._mode == "stale" then
+        CloseConfirmDialog(confirmDialog)
     end
 end
 
 local function RequestResetSession()
     if NS.db and NS.db.confirmReset and not IsShiftKeyDown() then
-        StaticPopup_Show("FOREVERGRIND_CONFIRM_RESET")
+        -- Never overwrite an unanswered stale prompt and orphan its event buffer.
+        if confirmDialog and confirmDialog._mode == "stale" then
+            NS.Print("请先选择清除或保留旧统计数据")
+            return
+        end
+        ShowConfirmDialog(
+            "reset",
+            "确认重置统计",
+            "确定要重置本次刷怪统计数据吗？\n（时长、击杀、经验和掉落汇总将被清空）",
+            "确定重置",
+            "取消",
+            function()
+                NS.ResetSession()
+                NS.Print("已重置本次刷怪统计")
+            end,
+            nil
+        )
     else
         NS.ResetSession()
         NS.Print("已重置本次刷怪统计")
@@ -842,6 +936,9 @@ local function CreateDetailWindow()
 
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+    closeBtn:SetScript("OnClick", function()
+        f:Hide()
+    end)
 
     -- Tab buttons
     f.activeTab = "loot" -- "loot" | "mobs"

@@ -10,6 +10,7 @@ function mod:Info()
 	return L["Allows you to use the edge for resizing, instead of just the lower right corner."]
 end
 
+local handles = {}
 local anchorPoints = { "TopLeft", "TopRight", "BottomLeft", "BottomRight", "Top", "Right", "Left", "Bottom" }
 
 function mod:OnInitialize()
@@ -38,23 +39,25 @@ local function ChatFrame_StopResizing(self)
 end
 
 function mod:SetChatWindowLocked(index, locked, ...)
-	local f = _G["ChatFrame" .. index]
+	local f = handles[_G["ChatFrame" .. index]]
+	if not f then return end
 	for _, v in ipairs(anchorPoints) do
 		local k = "resize" .. v
 		if f[k] then
 			f[k]:EnableMouse(not locked)
 		end
 	end
-	return self.hooks.SetChatWindowLocked(index, locked, ...)
 end
 
 function mod:MakeResizers(frame)
-	local f = frame
-	if not f.resizeTopLeft then
+	local f = handles[frame]
+	if not f then
+		f = {}
+		handles[frame] = f
 		f.background = _G[("ChatFrame%dBackground"):format(frame:GetID())]
 		for _, v in ipairs(anchorPoints) do
 			local k = "resize" .. v
-			f[k] = CreateFrame("Button", "ChatFrame" .. frame:GetID() .. "Resize" .. v, f)
+			f[k] = CreateFrame("Button", nil, frame)
 			f[k].anchorPoint = v:upper()
 			f[k]:SetWidth(26)
 			f[k]:SetHeight(26)
@@ -77,104 +80,44 @@ function mod:MakeResizers(frame)
 		f.resizeLeft:SetPoint("TOP", f.resizeTopLeft, "BOTTOM", 0, 0)
 		f.resizeLeft:SetPoint("BOTTOM", f.resizeBottomLeft, "TOP", 0, 0)
 	else
-		f.resizeTopLeft:Show()
-		f.resizeTopRight:Show()
-		f.resizeBottomLeft:Show()
-		f.resizeBottomRight:Show()
-		f.resizeTop:Show()
-		f.resizeTop:Show()
-		f.resizeRight:Show()
-		f.resizeRight:Show()
-		f.resizeBottom:Show()
-		f.resizeBottom:Show()
-		f.resizeLeft:Show()
-		f.resizeLeft:Show()
+		for _, point in ipairs(anchorPoints) do f["resize"..point]:Show() end
 	end
 end
 
-function mod:HideResizers(f)
-	-- check that we made resizers before tryign to hide it
-	if not f.resizeTopLeft then
-		return
-	end
-	f.resizeTopLeft:Hide()
-	f.resizeTopRight:Hide()
-	f.resizeBottomLeft:Hide()
-	f.resizeBottomRight:Hide()
-	f.resizeTop:Hide()
-	f.resizeTop:Hide()
-	f.resizeRight:Hide()
-	f.resizeRight:Hide()
-	f.resizeBottom:Hide()
-	f.resizeBottom:Hide()
-	f.resizeLeft:Hide()
-	f.resizeLeft:Hide()
-end
---[[
-	Decorate new popout windows with resizers
---]]
 local function getResizeButton(frame)
 	if not frame then return nil end
 	return frame.ResizeButton or _G[("ChatFrame%dResizeButton"):format(frame:GetID())]
 end
 
+local function hideResizeButton(button)
+	button:Hide()
+end
+
 function mod:Decorate(frame)
+	if not frame then return end
 	self:MakeResizers(frame)
 	local b = getResizeButton(frame)
-	if b then
-		b:SetScript("OnShow", b.Hide)
+	if b and not self:IsHooked(b, "OnShow") then
+		self:SecureHookScript(b, "OnShow", hideResizeButton)
 		b:Hide()
 	end
 end
 
 function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
-		local f = _G[("ChatFrame%d"):format(i)]
-		if f then
-			self:MakeResizers(f)
-			local b = getResizeButton(f)
-			if b then
-				b:SetScript("OnShow", b.Hide)
-				b:Hide()
-			end
-		end
+		self:Decorate(_G["ChatFrame"..i])
 	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local f = _G[name]
-		if f then
-			self:MakeResizers(f)
-			local b = getResizeButton(f)
-			if b then
-				b:SetScript("OnShow", b.Hide)
-				b:Hide()
-			end
-		end
+	for _, name in ipairs(self.TempChatFrames) do
+		self:Decorate(_G[name])
 	end
-	self:RawHook("SetChatWindowLocked",true)
+	if _G.SetChatWindowLocked then self:SecureHook("SetChatWindowLocked") end
 end
 
 function mod:OnDisable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local f = _G["ChatFrame"..i]
-		if f then
-			self:HideResizers(f)
-			local b = getResizeButton(f)
-			if b then
-				b:SetScript("OnShow", b.Show)
-				b:Show()
-			end
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local f = _G[name]
-		if f then
-			self:HideResizers(f)
-			local b = getResizeButton(f)
-			if b then
-				b:SetScript("OnShow", b.Show)
-				b:Show()
-			end
-		end
-	end
 	self:UnhookAll()
+	for frame, group in pairs(handles) do
+		for _, point in ipairs(anchorPoints) do group["resize"..point]:Hide() end
+		local b = getResizeButton(frame)
+		if b then b:Show() end
+	end
 end

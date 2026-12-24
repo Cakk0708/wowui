@@ -28,32 +28,38 @@ function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace(self:GetName(), defaults)
 end
 
+local mouseScrollHooked = false
+
 function mod:OnEnable()
 	SetCVar("chatMouseScroll","1")
 
-	hooksecurefunc("FloatingChatFrame_OnMouseScroll", function(frame, delta)
-		if delta > 0 then
-			if IsShiftKeyDown() then
-				frame:ScrollToTop()
-			elseif IsControlKeyDown() then
-				frame:PageUp()
+	if not mouseScrollHooked and _G.FloatingChatFrame_OnMouseScroll then
+		mouseScrollHooked = true
+		hooksecurefunc("FloatingChatFrame_OnMouseScroll", function(frame, delta)
+			if not mod:IsEnabled() or not frame then return end
+			if delta > 0 then
+				if IsShiftKeyDown() then
+					frame:ScrollToTop()
+				elseif IsControlKeyDown() then
+					frame:PageUp()
+				else
+					for i = 1, mod.db.profile.scrollLines do
+						frame:ScrollUp()
+					end
+				end
 			else
-				for i = 1, mod.db.profile.scrollLines do
-					frame:ScrollUp()
+				if IsShiftKeyDown() then
+					frame:ScrollToBottom()
+				elseif IsControlKeyDown() then
+					frame:PageDown()
+				else
+					for i = 1, mod.db.profile.scrollLines do
+						frame:ScrollDown()
+					end
 				end
 			end
-		else
-			if IsShiftKeyDown() then
-				frame:ScrollToBottom()
-			elseif IsControlKeyDown() then
-				frame:PageDown()
-			else
-				for i = 1, mod.db.profile.scrollLines do
-					frame:ScrollDown()
-				end
-			end
-		end
-	end)
+		end)
+	end
 end
 
 function mod:Info()

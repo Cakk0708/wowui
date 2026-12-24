@@ -22,6 +22,12 @@ local channels = {
 local options = {}
 local defaults = {profile = {}}
 
+local function setSticky(k, desired)
+	if ChatTypeInfo and ChatTypeInfo[k] and ChatTypeInfo[k].sticky ~= desired then
+		ChatTypeInfo[k].sticky = desired
+	end
+end
+
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace("StickyChannels", defaults)
 	for k, v in pairs(channels) do
@@ -33,27 +39,23 @@ function mod:OnInitialize()
 			get = function() return mod.db.profile[k] end,
 			set = function(info, v)
 				mod.db.profile[k] = v
-				if ChatTypeInfo[k] then
-					ChatTypeInfo[k].sticky = v and 1 or 0
-				end
+				setSticky(k, v and 1 or 0)
 			end
 		}
 	end
 end
 
 function mod:OnEnable()
+	if Chatter:UsesNativeControl(self:GetName()) then return end
 	for k, v in pairs(channels) do
-		if ChatTypeInfo[k] then
-			ChatTypeInfo[k].sticky = self.db.profile[k] and 1 or 0
-		end
+		setSticky(k, self.db.profile[k] and 1 or 0)
 	end
 end
 
 function mod:OnDisable()
+	if Chatter:UsesNativeControl(self:GetName()) then return end
 	for _, k in ipairs({"EMOTE", "YELL", "OFFICER", "RAID_WARNING", "WHISPER", "CHANNEL", "BN_WHISPER"}) do
-		if ChatTypeInfo[k] then
-			ChatTypeInfo[k].sticky = 0
-		end
+		setSticky(k, 0)
 	end
 end
 

@@ -109,25 +109,14 @@ function mod:OnInitialize()
 end
 
 function mod:Decorate(frame)
-	self:RawHook(frame, "AddMessage", true)
+	Chatter.HookChatMessage(self, frame)
 end
 
 function mod:OnEnable()
 	SELECTED_FORMAT = mod.db.profile.customFormat or ("[" .. self.db.profile.format .. "]")
 	local c = self.db.profile.color
 	COLOR = ("%02x%02x%02x"):format(c.r * 255, c.g * 255, c.b * 255)
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
+	Chatter.HookChatWindows(self)
 end
 
 function mod:AddMessage(frame, text, ...)

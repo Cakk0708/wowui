@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.2.0"
+NS.VERSION = "1.2.1"
 
 NS.DEFAULTS = {
     enabled = true,
@@ -57,7 +57,7 @@ local lastTickTime = nil
 local lastActivityTime = nil
 
 -- Stale session prompt state (runtime-only)
-local stalePromptPending = false
+local deferredPrompt = nil
 local staleBuffer = nil
 
 -- Disenchant tracking state (runtime-only)
@@ -570,7 +570,7 @@ function NS.ResetSession()
     if not NS.db then
         return
     end
-    stalePromptPending = false
+    deferredPrompt = nil
     staleBuffer = nil
     disenchantCasting = false
     disenchantSnapshot = nil
@@ -588,7 +588,7 @@ function NS.ResetSession()
 end
 
 function NS.DismissStaleSessionReset()
-    stalePromptPending = false
+    deferredPrompt = nil
     staleBuffer = nil
     if NS.HideStaleSessionPrompt then
         NS.HideStaleSessionPrompt()
@@ -604,7 +604,7 @@ function NS.SyncInstanceState()
         if s and s.state == "running" then
             NS.PauseSession(true)
         end
-        if stalePromptPending then
+        if staleBuffer then
             NS.DismissStaleSessionReset()
         end
     end
@@ -620,6 +620,19 @@ end
 --------------------------------------------------------------------------------
 -- Recording Events
 --------------------------------------------------------------------------------
+local function ShowPendingPrompt()
+    if not deferredPrompt or (InCombatLockdown and InCombatLockdown()) then
+        return
+    end
+    local prompt = deferredPrompt
+    deferredPrompt = nil
+    if NS.IsHiddenByInstance() then
+        NS.DismissStaleSessionReset()
+        return
+    end
+    NS.ShowStaleSessionPrompt(prompt.gap, prompt.kills, prompt.xp)
+end
+
 local function RecordMobKillXP(mobName, xp, isReplay)
     local db = NS.db
     if not db or not db.enabled then
@@ -632,20 +645,18 @@ local function RecordMobKillXP(mobName, xp, isReplay)
     local nowWall = time and time() or 0
 
     -- Check whether the previous session is stale before mutating stats
-    if not isReplay and db.staleResetPrompt and not stalePromptPending and nowWall > 0 then
+    if not isReplay and db.staleResetPrompt and not staleBuffer and nowWall > 0 then
         local prevXPTime = s.lastXPTime or 0
         local hasOldData = ((s.totalKills or 0) > 0) or ((s.totalXP or 0) > 0)
         local thresholdSec = (db.staleResetMinutes or 30) * 60
         if hasOldData and prevXPTime > 0 and (nowWall - prevXPTime) >= thresholdSec then
-            stalePromptPending = true
             staleBuffer = {
                 { kind = "xp", mobName = mobName, xp = xp },
             }
-            if NS.ShowStaleSessionPrompt then
-                NS.ShowStaleSessionPrompt(nowWall - prevXPTime, s.totalKills or 0, s.totalXP or 0)
-            end
+            -- Snapshot the old totals before recording this kill, even during combat.
+            deferredPrompt = { gap = nowWall - prevXPTime, kills = s.totalKills or 0, xp = s.totalXP or 0 }
         end
-    elseif not isReplay and stalePromptPending and staleBuffer then
+    elseif not isReplay and staleBuffer then
         table.insert(staleBuffer, { kind = "xp", mobName = mobName, xp = xp })
     end
 
@@ -684,6 +695,7 @@ local function RecordMobKillXP(mobName, xp, isReplay)
     mobEntry.lastXP = xp
 
     NS.NotifyUIUpdate(true)
+    ShowPendingPrompt()
 end
 
 local function RecordMoney(copper, isReplay)
@@ -694,7 +706,7 @@ local function RecordMoney(copper, isReplay)
     if not isReplay and NS.IsHiddenByInstance() then
         return
     end
-    if not isReplay and stalePromptPending and staleBuffer then
+    if not isReplay and staleBuffer then
         table.insert(staleBuffer, { kind = "money", copper = copper })
     end
     local s = db.session
@@ -717,7 +729,7 @@ local function RecordLoot(itemLink, count, isReplay)
     if not itemID then
         return
     end
-    if not isReplay and stalePromptPending and staleBuffer then
+    if not isReplay and staleBuffer then
         table.insert(staleBuffer, { kind = "loot", itemLink = itemLink, count = count })
     end
 
@@ -902,18 +914,17 @@ end
 
 function NS.AcceptStaleSessionReset()
     local buf = staleBuffer
-    stalePromptPending = false
-    staleBuffer = nil
+    if not buf then
+        return
+    end
     NS.ResetSession()
-    if buf then
-        for _, ev in ipairs(buf) do
-            if ev.kind == "xp" then
-                RecordMobKillXP(ev.mobName, ev.xp, true)
-            elseif ev.kind == "money" then
-                RecordMoney(ev.copper, true)
-            elseif ev.kind == "loot" then
-                RecordLoot(ev.itemLink, ev.count, true)
-            end
+    for _, ev in ipairs(buf) do
+        if ev.kind == "xp" then
+            RecordMobKillXP(ev.mobName, ev.xp, true)
+        elseif ev.kind == "money" then
+            RecordMoney(ev.copper, true)
+        elseif ev.kind == "loot" then
+            RecordLoot(ev.itemLink, ev.count, true)
         end
     end
     NS.Print("已清除旧数据并从本次击杀重新开始统计")
@@ -1170,6 +1181,9 @@ function NS.SetOption(key, value)
         NS.InitDB()
     end
     NS.db[key] = value
+    if staleBuffer and not value and (key == "enabled" or key == "staleResetPrompt") then
+        NS.DismissStaleSessionReset()
+    end
 
     if key == "hideInInstance" then
         NS.SyncInstanceState()
@@ -1281,6 +1295,7 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
     elseif event == "PLAYER_LOGOUT" then
         FlushElapsed()
     elseif event == "PLAYER_REGEN_ENABLED" then
+        ShowPendingPrompt()
         if pendingTrackerSync then
             NS.SyncQuestTracker()
         end

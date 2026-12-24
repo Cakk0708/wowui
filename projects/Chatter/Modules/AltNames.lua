@@ -186,40 +186,35 @@ local accept = function(frame, char, editBox)
 	frame:Hide()
 end
 
-StaticPopupDialogs['MENUITEM_SET_MAIN'] = {
-	preferredindex = STATICPOPUP_NUMDIALOGS,
-	text		= L["Who is %s's main?"],
-	button1		= ACCEPT,
-	button2		= CANCEL,
-	hasEditBox	= 1,
-	maxLetters	= 128,
-	exclusive	= 0,
-	OnShow = function(frame)
-		_G[frame:GetName().."EditBox"]:SetFocus()
-	end,
-	OnHide = function(frame)
-		if ( _G[frame:GetName().."EditBox"]:IsShown() ) then
-			_G[frame:GetName().."EditBox"]:SetFocus();
-		end
-		_G[frame:GetName().."EditBox"]:SetText("");
-	end,
-	OnAccept = function(popup,char)
-		accept(popup,char,_G[popup:GetName().."EditBox"])
-	end,
-	EditBoxOnEnterPressed = function(popup,char)
-		accept(popup,char,_G[popup:GetName().."EditBox"])
-	end,
-	EditBoxOnEscapePressed = function(frame) frame:GetParent():Hide() end,
-	timeout = 0,
-	whileDead = 1,
-	hideOnEscape = 1
-}
-
-if _G.UnitPopupButtons then
-	UnitPopupButtons["SET_MAIN"] = {
-		text = L["Set Main"],
-		dist = 0,
-		func = mod.GetMainName
+local function ensureSetMainDialog()
+	if StaticPopupDialogs['MENUITEM_SET_MAIN'] then return end
+	StaticPopupDialogs['MENUITEM_SET_MAIN'] = {
+		preferredindex = STATICPOPUP_NUMDIALOGS,
+		text		= L["Who is %s's main?"],
+		button1		= ACCEPT,
+		button2		= CANCEL,
+		hasEditBox	= 1,
+		maxLetters	= 128,
+		exclusive	= 0,
+		OnShow = function(frame)
+			_G[frame:GetName().."EditBox"]:SetFocus()
+		end,
+		OnHide = function(frame)
+			if ( _G[frame:GetName().."EditBox"]:IsShown() ) then
+				_G[frame:GetName().."EditBox"]:SetFocus();
+			end
+			_G[frame:GetName().."EditBox"]:SetText("");
+		end,
+		OnAccept = function(popup,char)
+			accept(popup,char,_G[popup:GetName().."EditBox"])
+		end,
+		EditBoxOnEnterPressed = function(popup,char)
+			accept(popup,char,_G[popup:GetName().."EditBox"])
+		end,
+		EditBoxOnEscapePressed = function(frame) frame:GetParent():Hide() end,
+		timeout = 0,
+		whileDead = 1,
+		hideOnEscape = 1
 	}
 end
 
@@ -228,7 +223,7 @@ function mod:OnInitialize()
 end
 
 function mod:Decorate(frame)
-	self:RawHook(frame, "AddMessage", true)
+	Chatter.HookChatMessage(self, frame)
 end
 
 function mod:LA_SetAlt(event,main,alt,source)
@@ -256,6 +251,10 @@ function mod:OnEnable()
 	if _G.Menu and _G.Menu.ModifyMenu then
 		self:InitModernUnitMenus()
 	elseif _G.UnitPopupButtons and _G.UnitPopupMenus then
+		UnitPopupButtons["SET_MAIN"] = UnitPopupButtons["SET_MAIN"] or {
+			text = L["Set Main"],
+			dist = 0,
+		}
 		UnitPopupButtons["SET_MAIN"].func = self.GetMainName
 		if UnitPopupMenus["SELF"] then tinsert(UnitPopupMenus["SELF"], #UnitPopupMenus["SELF"] - 1, "SET_MAIN") end
 		if UnitPopupMenus["PLAYER"] then tinsert(UnitPopupMenus["PLAYER"], #UnitPopupMenus["PLAYER"] - 1, "SET_MAIN") end
@@ -268,19 +267,7 @@ function mod:OnEnable()
 
 	leftBracket, rightBracket = self.db.profile.leftBracket, self.db.profile.rightBracket
 
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			cf.altHooked = true
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
+	Chatter.HookChatWindows(self)
 	self.colorMod = Chatter:GetModule("Player Name Polish")
 	mod:EnableGuildNotes(mod.db.profile.guildNotes)
 end
@@ -322,6 +309,7 @@ end
 
 function mod.ShowSetMainPopup(alt)
 	if not alt then return end
+	ensureSetMainDialog()
 	local popup = StaticPopup_Show("MENUITEM_SET_MAIN", alt)
 	if popup then
 		popup.data = alt
@@ -463,13 +451,15 @@ function mod:ScanGuildNotes()
 	-- #1: find all names
 	for i=1, GetNumGuildMembers(true) do
 		local name = (GetGuildRosterInfo(i))
-		names[strlower(name or "?")] = name
+		if name and not Chatter.IsSecretValue(name) then
+			names[strlower(name)] = name
+		end
 	end
 
 	-- #2: scan all words in all guild notes, see if a name is mentioned
 	for i=1, GetNumGuildMembers(true) do
 		local name, rank, rankIndex, level, class, zone, note, officernote, online, status = GetGuildRosterInfo(i)
-		if self.db.profile.guildranks[rankIndex] then
+		if self.db.profile.guildranks[rankIndex] and note and not Chatter.IsSecretValue(note) and name and not Chatter.IsSecretValue(name) then
 			for word in gmatch(strlower(note), self.db.profile.guildprefix.."[%a\128-\255]+"..self.db.profile.guildsuffix) do
 				word = gsub(word, "^"..(escape(self.db.profile.guildprefix)), "")
 				word = gsub(word, (escape(self.db.profile.guildsuffix)).."$", "")

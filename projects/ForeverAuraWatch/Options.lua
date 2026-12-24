@@ -223,17 +223,8 @@ local function BuildDisplayItems()
 
     -- Check which watchList entries are covered by catalog
     for _, entry in ipairs(catalog) do
-        local isWatched = NS.IsEntryWatched(entry)
-        if isWatched then
-            matchedWatchKeys[entry.name] = true
-            if entry.spellID then
-                matchedWatchKeys[tostring(entry.spellID)] = true
-            end
-            if entry.overrideSpellID then
-                matchedWatchKeys[tostring(entry.overrideSpellID)] = true
-            end
-        end
-
+        -- Only editable debuff checkboxes can stand in for saved debuff rules.
+        local isWatched = entry.selfAura ~= true and NS.IsEntryWatched(entry, matchedWatchKeys)
         -- Include if watched, OR if passes target-only filter
         local passFilter = (not filterTargetOnly) or (entry.selfAura ~= true)
         if isWatched or passFilter then
@@ -262,35 +253,26 @@ local function BuildDisplayItems()
         return tostring(a.entry.name) < tostring(b.entry.name)
     end)
 
-    -- Append custom watchList entries that were not found in CDM catalog
+    -- Keep rules without an editable checkbox visible above the catalog.
+    local rows = {}
     for _, raw in ipairs(watchList) do
         local key, talent = NS.ExtractWatchSpec(raw)
-        if key ~= "" and not matchedWatchKeys[key] then
-            local foundInCatalog = false
-            for _, entry in ipairs(catalog) do
-                if entry.name == key or tostring(entry.spellID) == key or tostring(entry.overrideSpellID) == key then
-                    foundInCatalog = true
-                    break
-                end
-            end
-            if not foundInCatalog then
-                local asNum = tonumber(key)
-                local iconTex = asNum and NS.GetSpellTextureSafe(asNum) or 134400
-                local displayName = (asNum and NS.GetSpellNameSafe(asNum)) or key
-                table.insert(items, {
-                    kind = "custom",
-                    rawKey = key,
-                    talent = talent,
-                    name = displayName,
-                    icon = iconTex,
-                    watched = true,
-                    isCustomUnmatched = true,
-                })
-            end
+        if key ~= "" and (isAutoMode or not matchedWatchKeys[key]) then
+            local id = tonumber(key)
+            table.insert(rows, {
+                kind = "custom",
+                rawKey = key,
+                talent = talent,
+                name = (id and NS.GetSpellNameSafe(id)) or key,
+                icon = id and NS.GetSpellTextureSafe(id) or 134400,
+                matched = matchedWatchKeys[key],
+            })
         end
     end
-
-    return items
+    for _, item in ipairs(items) do
+        table.insert(rows, item)
+    end
+    return rows
 end
 
 local function BuildSelfBuffDisplayItems()
@@ -432,7 +414,7 @@ function NS.RefreshConfigWindow(statusOverride)
             local nameSuffix = (e.selfAura == true) and " |cff88aacc(自身增益)|r" or ""
             row.nameText:SetText(e.name .. nameSuffix)
             local selfAura = e.selfAura == true
-            local isChecked = selfAura and NS.IsSelfBuffWatched(e) or item.watched
+            local isChecked = (selfAura and NS.IsSelfBuffWatched(e)) or (not selfAura and item.watched)
             row.checkbox:SetChecked(isChecked)
             row.checkbox:SetEnabled(selfAura or not isAutoMode)
             row.delBtn:Hide()
@@ -604,7 +586,7 @@ function NS.RefreshConfigWindow(statusOverride)
                 NS.RefreshConfigWindow("已移除自身增益提醒: " .. item.rawKey)
             end)
         else
-            -- Unmatched custom watchList entry
+            -- Saved debuff rule without an editable catalog checkbox
             row.checkbox:Show()
             row.icon:ClearAllPoints()
             row.icon:SetPoint("LEFT", row.checkbox, "RIGHT", 4, 0)
@@ -639,8 +621,10 @@ function NS.RefreshConfigWindow(statusOverride)
             row.statusText:SetPoint("RIGHT", row.talentBtn, "LEFT", -6, 0)
             if not NS.IsTalentMatched(item.talent) then
                 row.statusText:SetText("|cff888888非当前天赋 · 已暂停|r")
+            elseif item.matched then
+                row.statusText:SetText("|cff999999手动列表 · 已暂停|r")
             else
-                row.statusText:SetText("|cff999999冷却管理器无此技能|r")
+                row.statusText:SetText("|cffffaa33未匹配目标减益|r")
             end
             row.delBtn:SetScript("OnClick", function()
                 NS.RemoveWatchSpell(item.rawKey, true)

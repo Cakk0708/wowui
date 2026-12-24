@@ -140,6 +140,9 @@ local function CreateConfigWindow()
 
     local closeX = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeX:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
+    closeX:SetScript("OnClick", function()
+        f:Hide()
+    end)
 
     ----------------------------------------------------------------------------
     -- Section 1: Basic Settings (2-Column Grid)

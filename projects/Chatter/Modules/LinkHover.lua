@@ -16,21 +16,21 @@ local linkTypes = {
 }
 
 function mod:Decorate(frame)
-	self:HookScript(frame, "OnHyperlinkEnter", OnHyperlinkEnter)
-	self:HookScript(frame, "OnHyperlinkLeave", OnHyperlinkLeave)
+	self:SecureHookScript(frame, "OnHyperlinkEnter")
+	self:SecureHookScript(frame, "OnHyperlinkLeave")
 end
 
 function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local frame = _G["ChatFrame"..i]
-		self:HookScript(frame, "OnHyperlinkEnter", OnHyperlinkEnter)
-		self:HookScript(frame, "OnHyperlinkLeave", OnHyperlinkLeave)
+		self:SecureHookScript(frame, "OnHyperlinkEnter")
+		self:SecureHookScript(frame, "OnHyperlinkLeave")
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name]
 		if cf then
-			self:HookScript(cf, "OnHyperlinkEnter", OnHyperlinkEnter)
-			self:HookScript(cf, "OnHyperlinkLeave", OnHyperlinkLeave)
+			self:SecureHookScript(cf, "OnHyperlinkEnter")
+			self:SecureHookScript(cf, "OnHyperlinkLeave")
 		end
 	end
 end

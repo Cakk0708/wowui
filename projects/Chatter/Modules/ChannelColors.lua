@@ -88,10 +88,10 @@ function mod:AddChannels(...)
 end
 
 function mod:CHAT_MSG_CHANNEL_NOTICE(evt, notice, _, _, fullname, _, _, channelType, channelNumber, channelName)
-	if notice == "YOU_JOINED" then
+	if notice == "YOU_JOINED" and channelName and not Chatter.IsSecretValue(channelName) and not Chatter.IsSecretValue(channelNumber) then
 		self:AddChannels(GetChannelList())
 		channelName = channelName:match("^(%w+)")
-		local c = self.db.profile.colors[channelName]
+		local c = channelName and self.db.profile.colors[channelName]
 		if c then
 			ChangeChatColor("CHANNEL" .. channelNumber, c.r, c.g, c.b);
 		end
@@ -99,10 +99,10 @@ function mod:CHAT_MSG_CHANNEL_NOTICE(evt, notice, _, _, fullname, _, _, channelT
 end
 
 function mod:UPDATE_CHAT_COLOR(evt, chan, r, g, b)
-	if chan then
+	if chan and not Chatter.IsSecretValue(chan) then
 		local num = tonumber(chan:match("(%d+)$"))
 		local channelNum = num and select(2, GetChannelName(num))
-		local name = channelNum and channelNum:match("^(%w+)") or chan
+		local name = channelNum and not Chatter.IsSecretValue(channelNum) and channelNum:match("^(%w+)") or chan
 		self.db.profile.colors[name] = self.db.profile.colors[name] or {}
 		self.db.profile.colors[name].r = r
 		self.db.profile.colors[name].g = g

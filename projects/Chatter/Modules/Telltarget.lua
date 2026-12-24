@@ -18,7 +18,7 @@ function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local eb = _G["ChatFrame" .. i .. "EditBox"]
 		if eb then
-			self:HookScript(eb, "OnTextChanged")
+			self:SecureHookScript(eb, "OnTextChanged")
 		end
 	end
 	if not self.slashCommandRegistered then
@@ -29,10 +29,10 @@ end
 
 function mod:OnTextChanged(obj)
 	local text = obj:GetText()
+	if Chatter.IsSecretValue(text) or type(text) ~= "string" then return end
 	if text:sub(1, 4) == "/tt " then
 		self:TellTarget(obj.chatFrame, text:sub(5))
 	end
-	self.hooks[obj].OnTextChanged(obj)
 end
 
 function mod:TellTarget(frame, msg)

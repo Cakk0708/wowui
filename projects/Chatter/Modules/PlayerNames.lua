@@ -145,7 +145,7 @@ function mod:OnInitialize()
 end
 
 function mod:Decorate(frame)
-	self:RawHook(frame, "AddMessage", true)
+	Chatter.HookChatMessage(self, frame)
 end
 
 local storedName = nil
@@ -163,8 +163,8 @@ function mod:OnEnable()
 
 	leftBracket, rightBracket, separator = self.db.profile.leftBracket, self.db.profile.rightBracket, self.db.profile.separator
 	colorSelfInText, emphasizeSelfInText = self.db.profile.colorSelfInText, self.db.profile.emphasizeSelfInText
-	if IsInGuild() then
-		C_GuildInfo.GuildRoster()
+	if IsInGuild() and GuildRoster then
+		GuildRoster()
 	end
 
 	player = UnitName("player") -- can be UNKNOWN when main chunk loads, so do it here.
@@ -172,17 +172,10 @@ function mod:OnEnable()
 
 	self:GROUP_ROSTER_UPDATE()
 
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	for index,frame in ipairs(self.TempChatFrames) do
-		local cf = _G[frame]
-		self:RawHook(cf, "AddMessage", true)
-	end
-	if self.db.profile.useTabComplete then
+	Chatter.HookChatWindows(self)
+	-- AceTab replaces OnTabPressed and writes tainted fields onto ChatFrame*EditBox,
+	-- which breaks Forever's native GamePad chat focus.
+	if self.db.profile.useTabComplete and not Chatter.IsForever() then
 		AceTab:RegisterTabCompletion(addon, nil, tabComplete)
 	end
 
@@ -367,10 +360,13 @@ end
 	Taken from Basic Chat Mods since funkeh already did the work
 --]]
 local function changeBNetName(misc, id, moreMisc, fakeName, tag, colon)
-	local charName, localizedClass, _
-    local gameAccountInfo = C_BattleNet.GetGameAccountInfoByID(id)
-    charName = gameAccountInfo.characterName
-    localizedClass = gameAccountInfo.className
+	local charName, localizedClass
+	local gameAccountInfo = C_BattleNet and C_BattleNet.GetGameAccountInfoByID and C_BattleNet.GetGameAccountInfoByID(id)
+	if not gameAccountInfo then
+		return misc..id..moreMisc..fakeName..tag..colon
+	end
+	charName = gameAccountInfo.characterName or ""
+	localizedClass = gameAccountInfo.className
 	if charName ~= "" then
 		if storedName then storedName[id] = charName end --Store name for logoff events, if enabled
 		--Replace real name with charname if enabled
@@ -494,6 +490,7 @@ function mod:Info()
 end
 
 function mod:TogglePlayerColors(val)
+	if not _G.ToggleChatColorNamesByClassGroup then return end
 	ToggleChatColorNamesByClassGroup(val, "SAY")
 	ToggleChatColorNamesByClassGroup(val, "EMOTE")
 	ToggleChatColorNamesByClassGroup(val, "YELL")
@@ -665,10 +662,12 @@ function mod:GetOptions()
 			},
 			useTabComplete = {
 				type = "toggle",
+				hidden = Chatter.IsForever(),
 				name = L["Use Tab Complete"],
 				desc = L["Use tab key to automatically complete character names."],
 				get = function() return mod.db.profile.useTabComplete end,
 				set = function(info, v)
+					if Chatter.IsForever() then return end
 					mod.db.profile.useTabComplete = v
 					if v and not AceTab:IsTabCompletionRegistered(addon) then
 						AceTab:RegisterTabCompletion(addon, nil, tabComplete)

@@ -11,17 +11,21 @@ function mod:Info()
 end
 
 function mod:Decorate(frame)
-	frame:SetResizeBounds(50, 20, 5000, 5000)
+	if frame and frame.SetResizeBounds then
+		frame:SetResizeBounds(50, 20, 5000, 5000)
+	end
 end
 
 function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetResizeBounds(50, 20, 5000, 5000)
+		if cf and cf.SetResizeBounds then
+			cf:SetResizeBounds(50, 20, 5000, 5000)
+		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name]
-		if cf then
+		if cf and cf.SetResizeBounds then
 			cf:SetResizeBounds(50, 20, 5000, 5000)
 		end
 	end
@@ -30,11 +34,13 @@ end
 function mod:OnDisable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetResizeBounds(296, 75, 608, 400)
+		if cf and cf.SetResizeBounds then
+			cf:SetResizeBounds(296, 75, 608, 400)
+		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name]
-		if cf then
+		if cf and cf.SetResizeBounds then
 			cf:SetResizeBounds(296, 75, 608, 400)
 		end
 	end

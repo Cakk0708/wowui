@@ -30,15 +30,30 @@ local InsetBackdrop  = {
 
 local tex = GetSpellTexture(586)
 local buttons = {}
+local buttonOwner = {}
+local frameToButton = {}
 local defaults = {
 	profile = {
 		copyIcon = false,
 	}
 }
 
+local function syncCopyButton(frame)
+	local btn = frameToButton[frame]
+	if not btn then return end
+	if mod:IsEnabled() and mod.db and mod.db.profile.copyIcon and frame:IsShown() then
+		btn:Show()
+	else
+		btn:Hide()
+	end
+end
+
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace("CopyChat", defaults)
+end
 
+-- Keep the dialog out of the global window list until the first copy.
+function mod:CreateCopyDialog()
 	local frame = CreateFrame("Frame", "ChatterCopyFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate")
 	tinsert(UISpecialFrames, "ChatterCopyFrame")
 	frame:SetBackdrop(PaneBackdrop)
@@ -91,43 +106,36 @@ function mod:GetOptions()
 	return options
 end
 
+-- Parent copy buttons to UIParent so ChatFrame:GetChildren() stays clean for
+-- Forever's GamePad FrameControlsManager.
 function mod:Decorate(frame)
-	local button = self:MakeCopyButton(frame)
-	local tab = _G["ChatFrame" .. frame:GetID()]
-	self:HookScript(tab, "OnShow")
-	self:HookScript(tab, "OnHide")
-	tab.copyButton = button
-	if self.db.profile.copyIcon then
-		tab.copyButton:Show()
+	if not frame then return end
+	if not self.db.profile.copyIcon then return end
+	self:MakeCopyButton(frame)
+	if not self:IsHooked(frame, "OnShow") then
+		self:SecureHookScript(frame, "OnShow", syncCopyButton)
 	end
+	if not self:IsHooked(frame, "OnHide") then
+		self:SecureHookScript(frame, "OnHide", syncCopyButton)
+	end
+	syncCopyButton(frame)
 end
 
 function mod:OnEnable()
 	Chatter:AddMenuHook(self, "Menu")
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		self:MakeCopyButton(cf)
-	end
-	for index,f in ipairs(self.TempChatFrames) do
-		local cf = _G[f]
-		self:MakeCopyButton(cf)
-	end
-	for i = 1, #buttons do
-		local p = buttons[i]:GetParent()
-		local tab = _G["ChatFrame" .. p:GetID()]
-		self:HookScript(tab, "OnShow")
-		self:HookScript(tab, "OnHide")
-		tab.copyButton = buttons[i]
-		if self.db.profile.copyIcon then
-			tab.copyButton:Show()
-		else
-			tab.copyButton:Hide()
+	if self.db.profile.copyIcon then
+		for i = 1, NUM_CHAT_WINDOWS do
+			self:Decorate(_G["ChatFrame" .. i])
+		end
+		for _, name in ipairs(self.TempChatFrames) do
+			self:Decorate(_G[name])
 		end
 	end
 end
 
 function mod:OnDisable()
 	Chatter:RemoveMenuHook(self)
+	self:UnhookAll()
 	for i = 1, #buttons do
 		buttons[i]:Hide()
 	end
@@ -139,19 +147,26 @@ function mod:HideCopyButton(val)
 			buttons[i]:Hide()
 		end
 	else
+		for i = 1, NUM_CHAT_WINDOWS do
+			self:Decorate(_G["ChatFrame" .. i])
+		end
+		for _, name in ipairs(self.TempChatFrames) do
+			self:Decorate(_G[name])
+		end
 		for i = 1, #buttons do
-			buttons[i]:Show()
+			local owner = buttonOwner[buttons[i]]
+			if owner then syncCopyButton(owner) end
 		end
 	end
 end
 
 function mod:MakeCopyButton(frame)
-	for index,cb in ipairs(buttons) do
-		if cb:GetParent() == frame then
-			return nil
-		end
+	if frameToButton[frame] then
+		return frameToButton[frame]
 	end
-	local button = CreateFrame("Button", nil, frame)
+	local button = CreateFrame("Button", nil, UIParent)
+	button:SetFrameStrata(frame:GetFrameStrata() or "LOW")
+	button:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
 	button:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, -5)
 	button:SetHeight(10)
 	button:SetWidth(10)
@@ -172,6 +187,8 @@ function mod:MakeCopyButton(frame)
 		GameTooltip:Hide()
 	end)
 	button:Hide()
+	buttonOwner[button] = frame
+	frameToButton[frame] = button
 	tinsert(buttons, button)
 	return button
 end
@@ -202,6 +219,7 @@ local function clean(msg)
 end
 
 function mod:Copy(frame)
+	if not self.frame then self:CreateCopyDialog() end
 	local lines = {}
 	if frame.GetNumMessages and frame.GetMessageInfo then
 		local num = frame:GetNumMessages() or 0
@@ -223,20 +241,6 @@ function mod:Copy(frame)
 	self.frame:Show()
 	self.editBox:SetText(text)
 	self.editBox:HighlightText(0)
-end
-
-function mod:OnShow(cft)
-	local cfn = cft:GetName():match("ChatFrame%d")
-	if cfn and _G[cfn]:IsVisible() and self.db.profile.copyIcon then
-		cft.copyButton:Show()
-	end
-end
-
-function mod:OnHide(cft)
-	local cfn = cft:GetName():match("ChatFrame%d")
-	if cfn and _G[cfn]:IsVisible() then
-		cft.copyButton:Hide()
-	end
 end
 
 function mod:Info()

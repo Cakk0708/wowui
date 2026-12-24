@@ -13,7 +13,7 @@ local IsInGroup = _G.IsInGroup
 function mod:Decorate(frame)
 	local eb = _G[frame:GetName().."EditBox"]
 	if eb then
-		self:HookScript(eb, "OnTextChanged")
+		self:SecureHookScript(eb, "OnTextChanged")
 	end
 end
 
@@ -21,13 +21,13 @@ function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local eb = _G["ChatFrame" .. i .. "EditBox"]
 		if eb then
-			self:HookScript(eb, "OnTextChanged")
+			self:SecureHookScript(eb, "OnTextChanged")
 		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name.."EditBox"]
 		if cf then
-			self:HookScript(cf, "OnTextChanged")
+			self:SecureHookScript(cf, "OnTextChanged")
 		end
 	end
 
@@ -39,11 +39,11 @@ end
 
 function mod:OnTextChanged(obj)
 	local text = obj:GetText()
+	if Chatter.IsSecretValue(text) or type(text) ~= "string" then return end
 	if text:sub(1, 4) == "/gr " then
 		obj:SetText(self:GetGroupDistribution(true) .. text:sub(5));
 		ChatEdit_ParseText(obj, 0)
 	end
-	self.hooks[obj].OnTextChanged(obj)
 end
 
 function mod:SendChatMessage(input)

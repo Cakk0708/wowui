@@ -678,7 +678,7 @@ local function CollectLiveViewerCooldownIDs()
 end
 
 -- Determine if a watchList entry matches a CDM cooldown info entry
-local function MatchesWatchList(entry, watchList)
+local function MatchesWatchList(entry, watchList, matchedKeys)
     if not watchList or #watchList == 0 then
         return false
     end
@@ -707,18 +707,17 @@ local function MatchesWatchList(entry, watchList)
         candidateNames[entry.name] = true
     end
 
+    local matched = false
     for _, rawTarget in ipairs(watchList) do
         local target = type(rawTarget) == "table" and (rawTarget.key or rawTarget[1]) or rawTarget
         local asNum = tonumber(target)
-        if asNum and candidateIDs[asNum] then
-            return true
-        end
-        if type(target) == "string" and candidateNames[target] then
-            return true
+        if (asNum and candidateIDs[asNum]) or candidateNames[target] then
+            if not matchedKeys then return true end
+            matchedKeys[tostring(target)] = true
+            matched = true
         end
     end
-
-    return false
+    return matched
 end
 
 -- Discover configured CDM entries from TrackedBuff / TrackedBar categories
@@ -779,7 +778,7 @@ function NS.RebuildTrackedEntries()
         if key ~= "" and NS.IsTalentMatched(talent) then
             local matchedCDM = nil
             for _, entry in ipairs(allDiscovered) do
-                if MatchesWatchList(entry, { key }) then
+                if entry.selfAura ~= false and MatchesWatchList(entry, { key }) then
                     matchedCDM = entry
                     break
                 end
@@ -1021,11 +1020,11 @@ function NS.GetAllCatalogAuras(runtime, useDataProvider)
 end
 
 -- Check if a catalog aura entry matches our current watchList
-function NS.IsEntryWatched(entry)
+function NS.IsEntryWatched(entry, matchedKeys)
     if not NS.db or not NS.db.watchList then
         return false
     end
-    return MatchesWatchList(entry, NS.db.watchList)
+    return MatchesWatchList(entry, NS.db.watchList, matchedKeys)
 end
 
 -- Add/Remove/Talent helpers for watchList (shared by Options dialog and slash commands)
@@ -1051,7 +1050,7 @@ function NS.AddWatchSpell(nameOrID, skipSync, talent)
     NS.db.mode = "list"
 
     if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
-        syncResult = NS.SyncWatchListToCDM(true)
+        syncResult = NS.SyncWatchListToCDM(true, nil, { key = val, isBuff = false })
     else
         NS.RebuildTrackedEntries()
         NS.ApplyNativeCDMVisibility()
@@ -1184,7 +1183,7 @@ function NS.AddSelfBuff(nameOrID, skipSync, trigger, talent, combatMode)
     table.insert(NS.db.selfBuffList, { key = val, trigger = trig, talent = ruleTalent, combatMode = cMode })
 
     if not skipSync and NS.db.autoSyncCDM and NS.IsTalentMatched(ruleTalent) and not (InCombatLockdown and InCombatLockdown()) then
-        NS.SyncWatchListToCDM(true)
+        NS.SyncWatchListToCDM(true, nil, { key = val, isBuff = true })
     else
         NS.RebuildTrackedEntries()
         NS.ApplyNativeCDMVisibility()
@@ -1404,7 +1403,7 @@ local function CommitCDMLayoutChanges(settings, dp, lm)
 end
 
 -- Automatically synchronize FAW's watchList into Blizzard's Cooldown Manager (out of combat)
-function NS.SyncWatchListToCDM(silent, retryID)
+function NS.SyncWatchListToCDM(silent, retryID, addedRule)
     local result = {
         ok = false,
         synced = {},
@@ -1487,7 +1486,9 @@ function NS.SyncWatchListToCDM(silent, retryID)
         end
         SyncEntry(match, raw, isBuff)
     end
-    if retryID then
+    if addedRule then
+        SyncSpell(addedRule.key, addedRule.isBuff)
+    elseif retryID then
         local found = false
         for _, entry in ipairs(catalog) do
             if entry.cooldownID == retryID and entry.selfAura ~= true and NS.IsEntryWatched(entry) then
@@ -1513,7 +1514,7 @@ function NS.SyncWatchListToCDM(silent, retryID)
     end
 
     -- 2. Optional two-way unsync: move unchecked auras out of TrackedBuff -> HiddenAura
-    if not retryID and NS.db and NS.db.unsyncOnRemove and NS.db.mode == "list" then
+    if not addedRule and not retryID and NS.db and NS.db.unsyncOnRemove and NS.db.mode == "list" then
         for _, entry in ipairs(catalog) do
             if entry.isTracked and entry.category == "TrackedBuff"
                 and not MatchesWatchList(entry, watchList)
@@ -1788,6 +1789,10 @@ function NS.CheckPlayerBuffDirect(entry)
     local scanFailed = false
 
     local candidateSpellIDs = {}
+    -- Nightfall grants Shadow Trance, which can have a different ID from the CDM spell.
+    if entry.rawKey == "暗影冥思" or entry.name == "暗影冥思" or entry.rawKey == "17941" then
+        candidateSpellIDs[17941] = true
+    end
     if entry.spellID then candidateSpellIDs[entry.spellID] = true end
     if entry.overrideSpellID then candidateSpellIDs[entry.overrideSpellID] = true end
     if type(entry.linkedSpellIDs) == "table" then

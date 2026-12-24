@@ -6,6 +6,9 @@ local L = LibStub("AceLocale-3.0"):GetLocale(addon)
 mod.modName = L["Chat Tabs"]
 mod.toggleLabel = L["Chat Tabs"]
 
+-- FCFDock_UpdateTabs runs before SetGamepadFocus. Keep the fade globals
+-- and per-tab alpha fields it reads secure even when a pad connects later.
+local nativeTabVisuals = Chatter.IsForever()
 local font = GameFontNormalSmall
 
 local defaults = {
@@ -15,6 +18,15 @@ local defaults = {
 		alpha = 0,
 	}
 }
+
+local function forEachTab(callback)
+	local function visit(name)
+		local chat, tab = _G[name], _G[name.."Tab"]
+		if chat and tab then callback(chat, tab, name) end
+	end
+	for i = 1, NUM_CHAT_WINDOWS do visit("ChatFrame"..i) end
+	for _, name in ipairs(mod.TempChatFrames) do visit(name) end
+end
 
 local options = {
 	height = {
@@ -29,10 +41,7 @@ local options = {
 		get = function() return mod.db.profile.height end,
 		set = function(info, v)
 			mod.db.profile.height = v
-			for i = 1, NUM_CHAT_WINDOWS do
-				local tab = _G["ChatFrame"..i.."Tab"]
-				tab:SetHeight(v)
-			end
+			forEachTab(function(_, tab) tab:SetHeight(v) end)
 		end,
 		disabled = function() return not mod:IsEnabled() end
 	},
@@ -46,6 +55,7 @@ local options = {
 		disabled = function() return not mod:IsEnabled() end
 	},
 	hideflash = {
+		hidden = nativeTabVisuals,
 		order = 103,
 		type = "toggle",
 		name = L["Enable Tab Flashing"],
@@ -55,6 +65,7 @@ local options = {
 		disabled = function() return not mod:IsEnabled() end
 	},
 	tabalpha = {
+		hidden = nativeTabVisuals,
 		order = 104,
 		type = "range",
 		name = L["Tab Alpha"],
@@ -63,7 +74,12 @@ local options = {
 		step = 0.1,
 		desc = L["Sets the alpha value for your chat tabs"],
 		get = function() return mod.db.profile.alpha end,
-		set = function(info,v) mod.db.profile.alpha = v; mod:DecorateTabs();  FCFDock_UpdateTabs(GeneralDockManager, true) end,
+		set = function(info, v)
+			if nativeTabVisuals then return end
+			mod.db.profile.alpha = v
+			mod:DecorateTabs()
+			FCFDock_UpdateTabs(GeneralDockManager, true)
+		end,
 		disabled = function() return not mod:IsEnabled() end
 	}
 }
@@ -83,33 +99,55 @@ local function SetFontSizes()
 	end
 end
 
-function mod:Decorate(frame)
-	local name = frame:GetName()
-	local tab = _G[name.."Tab"]
-	tab:SetHeight(mod.db.profile.height)
-	_G[name.."TabLeft"]:Hide()
-	_G[name.."TabMiddle"]:Hide()
-	_G[name.."TabRight"]:Hide()
-	tab.leftSelectedTexture:SetAlpha(0)
-	tab.rightSelectedTexture:SetAlpha(0)
-	tab.middleSelectedTexture:SetAlpha(0)
-	tab.leftHighlightTexture:SetTexture(nil)
-	tab.rightHighlightTexture:SetTexture(nil)
-	tab.middleHighlightTexture:SetTexture([[Interface\BUTTONS\CheckButtonGlow]])
-	tab.middleHighlightTexture:SetWidth(76)
-	tab.middleHighlightTexture:SetTexCoord(0, 0, 1, 0.5)
-	tab.leftSelectedTexture:SetAlpha(0)
-	tab.rightSelectedTexture:SetAlpha(0)
-	tab.middleSelectedTexture:SetAlpha(0)
-	tab:EnableMouseWheel(true)
-	self:HookScript(tab, "OnMouseWheel")
-	tab:Show()
-	if (mod.db.profile.chattabs) then
-		mod:HideTab(tab)
+-- Forever tabs may omit some or all of the legacy named textures.
+local function setBackground(name, visible)
+	for _, suffix in ipairs({"Left", "Middle", "Right"}) do
+		local texture = _G[name.."Tab"..suffix]
+		if texture then
+			if visible then texture:Show() else texture:Hide() end
+		end
 	end
 end
 
+local function styleTab(chat, tab, name)
+	tab:SetHeight(mod.db.profile.height)
+	-- Preserve the native selection and focus indicators for controller navigation.
+	if not nativeTabVisuals then
+		setBackground(name, false)
+		for _, side in ipairs({"left", "middle", "right"}) do
+			local selected = tab[side.."SelectedTexture"]
+			if selected then selected:SetAlpha(0) end
+		end
+		if tab.leftHighlightTexture then tab.leftHighlightTexture:SetTexture(nil) end
+		if tab.rightHighlightTexture then tab.rightHighlightTexture:SetTexture(nil) end
+		local glow = tab.middleHighlightTexture
+		if glow then
+			glow:SetTexture([[Interface\BUTTONS\CheckButtonGlow]])
+			glow:SetWidth(76)
+			glow:SetTexCoord(0, 0, 1, 0.5)
+		end
+	end
+	tab:EnableMouseWheel(true)
+	if not mod:IsHooked(tab, "OnMouseWheel") then
+		mod:SecureHookScript(tab, "OnMouseWheel")
+	end
+	if not nativeTabVisuals then
+		tab.noMouseAlpha = mod.db.profile.alpha
+		tab:SetAlpha(tab.noMouseAlpha)
+	end
+	if mod.db.profile.chattabs then mod:HideTab(tab) end
+end
+
+function mod:Decorate(frame)
+	local name = frame:GetName()
+	local tab = name and _G[name.."Tab"]
+	if not tab then return end
+	styleTab(frame, tab, name)
+	if not self.db.profile.chattabs then tab:Show() end
+end
+
 function mod:DecorateTabs()
+	if nativeTabVisuals then return end
 	CHAT_FRAME_FADE_OUT_TIME = 0.5
 	CHAT_TAB_HIDE_DELAY = 0
 	CHAT_FRAME_TAB_SELECTED_MOUSEOVER_ALPHA = 1
@@ -122,27 +160,17 @@ function mod:DecorateTabs()
 	end
 	CHAT_FRAME_TAB_NORMAL_MOUSEOVER_ALPHA = 1
 	CHAT_FRAME_TAB_NORMAL_NOMOUSE_ALPHA = mod.db.profile.alpha
-	for i = 1, NUM_CHAT_WINDOWS do
-		local tab = _G["ChatFrame"..i.."Tab"]
-		local chat = _G["ChatFrame"..i]
+	forEachTab(function(chat, tab)
 		if not chat.dock then
 			tab.mouseOverAlpha = 1
 			tab.noMouseAlpha = mod.db.profile.alpha
-			tab:SetAlpha(mod.db.profile.alpha)
+			tab:SetAlpha(tab.noMouseAlpha)
 		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local chat = _G[name]
-		local tab = _G[name.."Tab"]
-		if not chat.dock then
-			tab.mouseOverAlpha = 1
-			tab.noMouseAlpha = mod.db.profile.alpha
-			tab:SetAlpha(mod.db.profile.alpha)
-		end
-	end
+	end)
 end
 
 function mod:UndecorateTabs()
+	if nativeTabVisuals then return end
 	CHAT_FRAME_FADE_OUT_TIME = 2
 	CHAT_TAB_HIDE_DELAY = 1
 	CHAT_FRAME_TAB_SELECTED_MOUSEOVER_ALPHA = 1
@@ -151,120 +179,34 @@ function mod:UndecorateTabs()
 	CHAT_FRAME_TAB_ALERTING_NOMOUSE_ALPHA = 1
 	CHAT_FRAME_TAB_NORMAL_MOUSEOVER_ALPHA = 0.6
 	CHAT_FRAME_TAB_NORMAL_NOMOUSE_ALPHA = 0.2
-	for i = 1, NUM_CHAT_WINDOWS do
-		local tab = _G["ChatFrame"..i.."Tab"]
-		local chat = _G["ChatFrame"..i]
+	forEachTab(function(chat, tab)
 		if not chat.dock then
 			tab.mouseOverAlpha = 1
 			tab.noMouseAlpha = 0.2
-			tab:SetAlpha(0.2)
+			tab:SetAlpha(tab.noMouseAlpha)
 		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local chat = _G[name]
-		local tab = _G[name.."Tab"]
-		if not chat.dock then
-			tab.mouseOverAlpha = 1
-			tab.noMouseAlpha = 0.2
-			tab:SetAlpha(0.2)
-		end
-	end
+	end)
 end
 
 function mod:OnEnable()
-	-- self:Hook("FCF_Close", true)
 	self:DecorateTabs()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local chat = _G["ChatFrame"..i]
-		local tab = _G["ChatFrame"..i.."Tab"]
-		tab:SetHeight(mod.db.profile.height)
-		_G["ChatFrame"..i.."TabLeft"]:Hide()
-		_G["ChatFrame"..i.."TabMiddle"]:Hide()
-		_G["ChatFrame"..i.."TabRight"]:Hide()
-		tab.leftSelectedTexture:SetAlpha(0)
-		tab.rightSelectedTexture:SetAlpha(0)
-		tab.middleSelectedTexture:SetAlpha(0)
-		tab.leftHighlightTexture:SetTexture(nil)
-		tab.rightHighlightTexture:SetTexture(nil)
-		tab.middleHighlightTexture:SetTexture([[Interface\BUTTONS\CheckButtonGlow]])
-		tab.middleHighlightTexture:SetWidth(76)
-		tab.middleHighlightTexture:SetTexCoord(0, 0, 1, 0.5)
-		tab.leftSelectedTexture:SetAlpha(0)
-		tab.rightSelectedTexture:SetAlpha(0)
-		tab.middleSelectedTexture:SetAlpha(0)
-		--[[ TODO: Grum @ 18/10/2008
-		    There seems to be a bug with certain fonts/fontObjects which prevents
-		    tab:GetNormalFontObject() to return anything sensible
-		    The buttons now have font objects. If you change the size on one it will change on
-		    the other tabs as well. However assigning a new font object seems to go wrong with
-		    the default ChatFrame$Tab font-object. This will need further investigation
-
-		    For now I just disabled all the font-changing mechanics.
-		--]]
-		tab:EnableMouseWheel(true)
-		self:HookScript(tab, "OnMouseWheel")
-		if (mod.db.profile.chattabs) then
-			mod:HideTab(tab)
-		end
-		tab.noMouseAlpha=mod.db.profile.alpha
-		tab:SetAlpha(mod.db.profile.alpha)
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local chat = _G[name]
-		local tab = _G[name.."Tab"]
-		tab:SetHeight(mod.db.profile.height)
-		_G[name.."TabLeft"]:Hide()
-		_G[name.."TabMiddle"]:Hide()
-		_G[name.."TabRight"]:Hide()
-		tab.leftSelectedTexture:SetAlpha(0)
-		tab.rightSelectedTexture:SetAlpha(0)
-		tab.middleSelectedTexture:SetAlpha(0)
-		tab.leftHighlightTexture:SetTexture(nil)
-		tab.rightHighlightTexture:SetTexture(nil)
-		tab.middleHighlightTexture:SetTexture([[Interface\BUTTONS\CheckButtonGlow]])
-		tab.middleHighlightTexture:SetWidth(76)
-		tab.middleHighlightTexture:SetTexCoord(0, 0, 1, 0.5)
-		tab.leftSelectedTexture:SetAlpha(0)
-		tab.rightSelectedTexture:SetAlpha(0)
-		tab.middleSelectedTexture:SetAlpha(0)
-		tab:EnableMouseWheel(true)
-		if not self:IsHooked(tab,"OnMouseWheel") then
-			self:HookScript(tab, "OnMouseWheel")
-		end
-		if (mod.db.profile.chattabs) then
-			mod:HideTab(tab)
-		end
-		tab.noMouseAlpha=mod.db.profile.alpha
-		tab:SetAlpha(mod.db.profile.alpha)
-	end
-	self:DecorateTabs()
+	forEachTab(styleTab)
 end
 
 function mod:OnDisable()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local chat = _G["ChatFrame"..i]
-		local tab = _G["ChatFrame"..i.."Tab"]
+	self:UnhookAll()
+	forEachTab(function(chat, tab, name)
 		tab:SetHeight(32)
-		_G["ChatFrame"..i.."TabLeft"]:Show()
-		_G["ChatFrame"..i.."TabMiddle"]:Show()
-		_G["ChatFrame"..i.."TabRight"]:Show()
 		tab:EnableMouseWheel(false)
-		tab:Hide()
-		tab.noMousealpha=0.2
-		tab:SetAlpha(0.2)
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local chat = _G[name]
-		local tab = _G[name.."Tab"]
-		tab:SetHeight(32)
-		_G[name.."TabLeft"]:Show()
-		_G[name.."TabMiddle"]:Show()
-		_G[name.."TabRight"]:Show()
-		tab:EnableMouseWheel(false)
-		tab:Hide()
-		tab.noMousealpha=0.2
-		tab:SetAlpha(0.2)
-	end
+		if not nativeTabVisuals then
+			setBackground(name, true)
+			tab.noMouseAlpha = 0.2
+			tab:SetAlpha(0.2)
+		end
+		if self.db.profile.chattabs and (chat.isDocked or chat:IsVisible()) then
+			tab:Show()
+		end
+	end)
 	self:UndecorateTabs()
 end
 
@@ -279,42 +221,24 @@ function mod:OnClick(f, button, ...)
 end
 
 function mod:ToggleTabShow()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local tab = _G["ChatFrame"..i.."Tab"]
-		local chat = _G["ChatFrame"..i]
-		if (mod.db.profile.chattabs) then
-			tab:SetScript("OnShow", function(...) tab:Hide() end)
-		else
-			tab:SetScript("OnShow", function(...) tab:Show() end)
-		end
-		tab:Show()
-		tab:Hide()
-		if chat.isDocked or chat:IsVisible() then
+	forEachTab(function(chat, tab)
+		if self.db.profile.chattabs then
+			self:HideTab(tab)
+		elseif chat.isDocked or chat:IsVisible() then
 			tab:Show()
 		end
-	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local tab = _G[name.."Tab"]
-		local chat = _G[name]
-		if (mod.db.profile.chattabs) then
-			tab:SetScript("OnShow", function(...) tab:Hide() end)
-		else
-			tab:SetScript("OnShow", function(...) tab:Show() end)
-		end
-		tab:Show()
-		tab:Hide()
-		if chat.isDocked or chat:IsVisible() then
-			tab:Show()
-		end
-	end
+	end)
+end
+
+local function hideOnShow(tab)
+	if mod.db.profile.chattabs then tab:Hide() end
 end
 
 function mod:HideTab(tab)
-	tab:SetScript("OnShow", function(...) tab:Hide() end)
-	tab:Show()
-	if tab:IsVisible() then
-		tab:Hide()
+	if not self:IsHooked(tab, "OnShow") then
+		self:SecureHookScript(tab, "OnShow", hideOnShow)
 	end
+	tab:Hide()
 end
 
 function mod:OnMouseWheel(frame, dir)

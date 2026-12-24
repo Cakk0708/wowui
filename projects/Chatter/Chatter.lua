@@ -26,6 +26,28 @@ function Chatter.IsRetail()
   return WOW_PROJECT_ID == WOW_PROJECT_MAINLINE or Chatter.IsForever()
 end
 
+-- The combat log may load after chat modules. Forever reserves window 2
+-- even before COMBATLOG becomes available. Never wrap its message handler.
+function Chatter.IsCombatLog(frame)
+	return frame and (frame == _G.COMBATLOG or (frame == _G.ChatFrame2 and Chatter.IsForever()))
+end
+
+function Chatter.HookChatMessage(module, frame)
+	if not Chatter.allowMessageHooks then return end
+	if frame and not Chatter.IsCombatLog(frame) and not module:IsHooked(frame, "AddMessage") then
+		module:RawHook(frame, "AddMessage", true)
+	end
+end
+
+function Chatter.HookChatWindows(module)
+	for i = 1, NUM_CHAT_WINDOWS do
+		Chatter.HookChatMessage(module, _G["ChatFrame" .. i])
+	end
+	for _, name in ipairs(module.TempChatFrames) do
+		Chatter.HookChatMessage(module, _G[name])
+	end
+end
+
 function Chatter.IsSecretValue(val)
   if type(issecretvalue) == "function" then
     local ok, res = pcall(issecretvalue, val)
@@ -112,18 +134,73 @@ local proto = {
 	Decorate = function(self,chatframe) end,
 	Popout = function(self,chatframe,srcChatFrame) end,
 	TempChatFrames = {},
-	AddTempChat = function(self,name) table.insert(self.TempChatFrames,name) end,
+	AddTempChat = function(self, name)
+		if not rawget(self, "TempChatFrames") then self.TempChatFrames = {} end
+		table.insert(self.TempChatFrames, name)
+	end,
 	AlwaysDecorate = function(self,chatframe) end,
 }
 
 Chatter:SetDefaultModulePrototype(proto)
 Chatter:SetDefaultModuleState(false)
 
-local optionFrames = {}
+-- Choose once, before module initialization. Enabling native controls midway
+-- through a session cannot undo scripts or fields already installed.
+local nativeControls = {
+	["ChatTabs"] = true,
+	["Disable Buttons"] = true,
+	["All Edge resizing"] = true,
+	["Edit Box Polish"] = true,
+	["Message Splitting"] = true,
+	["Sticky Channels"] = true,
+	["Server Positioning"] = true,
+}
+
+-- Modules that rely on RawHook(ChatFrame, "AddMessage", true). Wrapping
+-- ChatFrame.AddMessage taints display/alert state and can break Forever's
+-- native GamePad chat focus and LB/RB tab switching.
+local messageHookModules = {
+	["Channel Names"] = true,
+	["Timestamps"] = true,
+	["Alt Linking"] = true,
+}
+
+local function getInputStyle()
+	if GetCVar then
+		local ok, val = pcall(GetCVar, "InputDeviceInterfaceStyle")
+		if ok then return tonumber(val) or 0 end
+	end
+	return 0
+end
+
+local function gamepadEnabled()
+	if C_GamePad and C_GamePad.IsEnabled and C_GamePad.IsEnabled() then
+		return true
+	end
+	if GetCVarBool and GetCVarBool("GamePadEnable") then
+		return true
+	end
+	if getInputStyle() ~= 0 then
+		return true
+	end
+	return false
+end
+
+function Chatter:UsesNativeControl(name)
+	return self.nativeChat and nativeControls[name]
+end
+
+function Chatter:IsMessageHookModuleSkipped(name)
+	return (not self.allowMessageHooks) and messageHookModules[name]
+end
 local ACD3 = LibStub("AceConfigDialog-3.0")
 
 function Chatter:OnInitialize()
 	self.db = LibStub("AceDB-3.0"):New("ChatterDB", defaults, "Default")
+	local mode = self.db.profile.nativeGamepadChat
+	self.nativeChat = self.IsForever() and (mode == "on" or (mode ~= "off" and gamepadEnabled()))
+	local fmtMode = self.db.profile.nativeMessageHooks
+	self.allowMessageHooks = (fmtMode == "on") or (fmtMode ~= "off" and not self.nativeChat)
 
 	LibStub("AceConfigRegistry-3.0"):RegisterOptionsTable("Chatter", options)
 	LibStub("AceConfigRegistry-3.0"):RegisterOptionsTable("ChatterModules", options.args.modules)
@@ -132,6 +209,7 @@ function Chatter:OnInitialize()
 		options.args.modules.args[k:gsub(" ", "_")] = {
 			type = "group",
 			name = (v.modName or k),
+			hidden = self:UsesNativeControl(k) or self:IsMessageHookModuleSkipped(k) or false,
 			args = nil
 		}
 		local t
@@ -188,16 +266,16 @@ function Chatter:OnInitialize()
 
 	self:AddMenuHook(self, {
 		text = L["Chatter Settings"],
-		func = Chatter.OpenConfig,
+		func = function() Chatter:OpenConfig() end,
 		notCheckable = 1
 	})
 	if _G.Menu and _G.Menu.ModifyMenu then
 		self:InitModernTabMenu()
-	elseif _G.FCF_Tab_OnClick then
+	elseif not Chatter.IsForever() and _G.FCF_Tab_OnClick then
 		self:RawHook("FCF_Tab_OnClick", true)
 	end
 	if _G.FCF_OpenTemporaryWindow then
-		self:RawHook("FCF_OpenTemporaryWindow", true)
+		self:SecureHook("FCF_OpenTemporaryWindow")
 	end
 	pcall(ACD3.AddToBlizOptions, ACD3, "Chatter", "Chatter")
 end
@@ -254,28 +332,85 @@ do
 	end
 end
 
-function Chatter:FCF_OpenTemporaryWindow(chatType, chatTarget, sourceChatFrame, selectWindow)
-	local frame = self.hooks.FCF_OpenTemporaryWindow(chatType, chatTarget, sourceChatFrame, selectWindow)
-	if frame then
-		for k, v in self:IterateModules() do
-			if not frame.isDecorated then
-				v:AddTempChat(frame:GetName())
+-- A post-hook cannot see the return value. Find newly created windows in
+-- Blizzard's frame list without replacing the function that selects the dock.
+local decorated = {}
+function Chatter:FCF_OpenTemporaryWindow(_, _, sourceChatFrame)
+	for _, name in ipairs(CHAT_FRAMES or {}) do
+		local frame = _G[name]
+		if frame and frame.isTemporary and not decorated[frame] then
+			decorated[frame] = true
+			for _, module in self:IterateModules() do
+				module:AddTempChat(name)
+				if module:IsEnabled() then
+					module:Decorate(frame)
+					module:Popout(frame, sourceChatFrame or DEFAULT_CHAT_FRAME)
+				end
+				module:AlwaysDecorate(frame)
 			end
-			if v:IsEnabled() and not frame.isDecorated then
-				v:Decorate(frame)
-			end
-			if v:IsEnabled() then
-				v:Popout(frame,sourceChatFrame or DEFAULT_CHAT_FRAME)
-			end
-			v:AlwaysDecorate(frame)
 		end
-		frame.isDecorated = true
 	end
-	FCFDock_ForceReanchoring(GENERAL_CHAT_DOCK)
-	return frame
+end
+
+function Chatter:PrintDockStatus()
+	local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addon, "Version")
+	local padApi = (C_GamePad and C_GamePad.IsEnabled and C_GamePad.IsEnabled()) and "1" or "0"
+	local padCvar = (GetCVarBool and GetCVarBool("GamePadEnable")) and "1" or "0"
+	local style = tostring(getInputStyle())
+	self:Print("Chatter", version or "?", "原生聊天控件", self.nativeChat and "开启" or "关闭",
+		"| 消息改写钩子", self.allowMessageHooks and "开启" or "关闭",
+		"| GamePad=" .. padApi .. "/" .. padCvar .. " Style=" .. style)
+	if not issecurevariable then return end
+	local function check(object, label, keys)
+		if not object then return end
+		local found = {}
+		for _, key in ipairs(keys) do
+			local ok, secure, owner = pcall(issecurevariable, object, key)
+			if ok and not secure then
+				found[#found + 1] = key .. "=" .. tostring(owner or "?")
+			end
+		end
+		if #found > 0 then self:Print(label, table.concat(found, ", ")) end
+	end
+	check(_G, "_G", {"FCFDock_SelectWindow", "FCFDock_UpdateTabs", "FCF_OpenTemporaryWindow",
+		"FCF_Tab_OnClick", "SELECTED_CHAT_FRAME", "GENERAL_CHAT_DOCK", "CHAT_FRAME_FADE_OUT_TIME",
+		"ChatFrame_MessageEventHandler", "ChatFrame_OnHyperlinkShow", "ChatEdit_CustomTabPressed"})
+	if _G.ChatTypeInfo and _G.ChatTypeInfo.SAY then
+		check(_G.ChatTypeInfo.SAY, "ChatTypeInfo.SAY", {"sticky"})
+	end
+	if _G.ItemRefTooltip then
+		check(_G.ItemRefTooltip, "ItemRefTooltip", {"SetHyperlink"})
+	end
+	local dock = GENERAL_CHAT_DOCK
+	check(dock, "Dock", {"SELECTED_CHAT_FRAME", "DOCKED_CHAT_FRAMES", "SetGamepadFocus"})
+	for _, frame in ipairs(dock and dock.DOCKED_CHAT_FRAMES or {}) do
+		local name = frame:GetName()
+		if name then
+			check(frame, name, {"SetGamepadFocus", "isDocked", "dock", "background", "downButton",
+				"editBox", "ScrollToBottom", "AddMessage", "displayDirty", "isAlerting"})
+			check(_G[name.."Tab"], name.."Tab", {"mouseOverAlpha", "noMouseAlpha", "selected", "alerting"})
+			local eb = _G[name.."EditBox"]
+			if eb then
+				check(eb, name.."EditBox", {"hookedByAceTab3", "at3curMatch", "lDrag", "rDrag", "frame"})
+			end
+		end
+	end
 end
 
 function Chatter:OpenConfig(input)
+    if input == "status" then return self:PrintDockStatus() end
+    local mode = type(input) == "string" and input:match("^native%s+(%a+)$")
+    if mode == "on" or mode == "off" or mode == "auto" then
+        self.db.profile.nativeGamepadChat = mode
+        self:Print("原生聊天控件", mode, "，请 /reload 生效。")
+        return
+    end
+    local fmtMode = type(input) == "string" and input:match("^format%s+(%a+)$")
+    if fmtMode == "on" or fmtMode == "off" or fmtMode == "auto" then
+        self.db.profile.nativeMessageHooks = fmtMode
+        self:Print("消息改写钩子", fmtMode, "，请 /reload 生效。")
+        return
+    end
     options.args.defaultArgs.guiHidden = true
     AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
     AceConfigDialog:Open("Chatter")
@@ -313,7 +448,9 @@ function Chatter:OnEnable()
 	end
 
 	for k, v in self:IterateModules() do
-		if self.db.profile.modules[k] ~= false then
+		if not self:UsesNativeControl(k)
+			and not self:IsMessageHookModuleSkipped(k)
+			and self.db.profile.modules[k] ~= false then
 			v:Enable()
 		end
 	end

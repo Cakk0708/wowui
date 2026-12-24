@@ -6,12 +6,23 @@ local L = LibStub("AceLocale-3.0"):GetLocale(addon)
 mod.modName = L["Disable Buttons"]
 mod.toggleLabel = L["Disable Buttons"]
 
-local fmt = _G.string.format
-local function hide(self)
-	if not self.override then
-		self:Hide()
+-- Keep Blizzard's OnShow handlers intact when the dock changes pages.
+local function hide(button)
+	if not button.override then button:Hide() end
+end
+
+local function hideGlobalButton(button)
+	if not button then return end
+	if not mod:IsHooked(button, "OnShow") then
+		mod:SecureHookScript(button, "OnShow", hide)
 	end
-	self.override = nil
+	button:Hide()
+end
+
+local function showGlobalButton(button)
+	if not button then return end
+	mod:Unhook(button, "OnShow")
+	button:Show()
 end
 
 local options = {
@@ -40,10 +51,15 @@ local defaults = { profile = {} }
 local clickFunc = function(self) self:GetParent():ScrollToBottom() end
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace("Buttons", defaults)
+	if Chatter:UsesNativeControl(self:GetName()) then return end
 	self:SecureHook("FCF_RestorePositionAndDimensions")
 end
 
 function mod:Decorate(frame)
+	if bottomButtons[frame] then
+		self:ApplyFrameChanges(frame)
+		return
+	end
 	local button = CreateFrame("Button", nil, frame)
 	button:SetNormalTexture([[Interface\ChatFrame\UI-ChatIcon-ScrollEnd-Up]])
 	button:SetPushedTexture([[Interface\ChatFrame\UI-ChatIcon-ScrollEnd-Down]])
@@ -54,10 +70,10 @@ function mod:Decorate(frame)
 	button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
 	button:SetScript("OnClick", clickFunc)
 	button:Hide()
-	frame.downButton = button
+	bottomButtons[frame] = button
 	-- Adjust the menu buttons
 	self:ApplyFrameChanges(frame)
-	-- if(self.db.profile.scrollReminder) then self:ApplyBottomButton(frame) end
+	if self.buttonsEnabled then self:ApplyBottomButton(frame) end
 end
 
 function mod:FCF_RestorePositionAndDimensions(chatFrame)
@@ -66,36 +82,10 @@ function mod:FCF_RestorePositionAndDimensions(chatFrame)
 	end
 end
 
--- Fix the jump in
-for i = 1, NUM_CHAT_WINDOWS do
-	local f = _G["ChatFrame" .. i]
-	if f then
-		f:SetClampRectInsets(0, 0, 0, 0)
-	end
-end
-
 function mod:ApplyFrameChanges(f)
 	if not f then return end
 	f:SetClampRectInsets(0, 0, 0, 0)
-	local ff = _G[f:GetName() .. "ButtonFrame"]
-	if ff then
-		ff:SetScript("OnShow", hide)
-		ff:Hide()
-	end
-end
-
-local function hideGlobalButton(btn)
-	if btn then
-		btn:SetScript("OnShow", hide)
-		btn:Hide()
-	end
-end
-
-local function showGlobalButton(btn)
-	if btn then
-		btn:SetScript("OnShow", nil)
-		btn:Show()
-	end
+	hideGlobalButton(_G[f:GetName() .. "ButtonFrame"])
 end
 
 function mod:OnEnable()
@@ -113,31 +103,22 @@ function mod:OnEnable()
 		local f = _G["ChatFrame" .. i]
 		if f then
 			self:Decorate(f)
-			self:ApplyFrameChanges(f)
 		end
-	end
-
-	if self.db.profile.scrollReminder then
-		self:EnableBottomButton()
 	end
 
 	for index,frame in ipairs(self.TempChatFrames) do
 		local f = _G[frame]
 		if f then
 			self:Decorate(f)
-			self:ApplyFrameChanges(f)
 		end
 	end
+	if self.db.profile.scrollReminder then self:EnableBottomButton() end
 end
 
 function mod:UnDecorate(frame)
 	if not frame then return end
 	frame:SetClampRectInsets(-35, 35, 26, -50)
-	local ff = _G[frame:GetName() .. "ButtonFrame"]
-	if ff then
-		ff:SetScript("OnShow", nil)
-		ff:Show()
-	end
+	showGlobalButton(_G[frame:GetName() .. "ButtonFrame"])
 end
 
 function mod:OnDisable()
@@ -170,21 +151,19 @@ function mod:Info()
 end
 
 function mod:ApplyBottomButton(frame)
-	if self:IsHooked(frame,"ScrollUp") then
+	if Chatter.IsCombatLog(frame) or self:IsHooked(frame,"ScrollUp") then
 		return nil
 	end
-	self:Hook(frame, "ScrollUp", true)
-	self:Hook(frame, "ScrollToTop", "ScrollUp", true)
-	self:Hook(frame, "PageUp", "ScrollUp", true)
-	self:Hook(frame, "ScrollDown", true)
-	self:Hook(frame, "ScrollToBottom", "ScrollDownForce", true)
-	self:Hook(frame, "PageDown", "ScrollDown", true)
+	self:SecureHook(frame, "ScrollUp")
+	self:SecureHook(frame, "ScrollToTop", "ScrollUp")
+	self:SecureHook(frame, "PageUp", "ScrollUp")
+	self:SecureHook(frame, "ScrollDown")
+	self:SecureHook(frame, "ScrollToBottom", "ScrollDownForce")
+	self:SecureHook(frame, "PageDown", "ScrollDown")
 	if not frame:AtBottom() then
-		frame.downButton:Show()
+		bottomButtons[frame]:Show()
 	end
-	if frame ~= COMBATLOG then
-		self:Hook(frame, "AddMessage", true)
-	end
+	self:SecureHook(frame, "AddMessage")
 end
 
 function mod:EnableBottomButton()
@@ -211,10 +190,8 @@ function mod:UnApplyBottomButton(f)
 	self:Unhook(f, "ScrollDown")
 	self:Unhook(f, "ScrollToBottom")
 	self:Unhook(f, "PageDown")
-	if f ~= COMBATLOG then
-		self:Unhook(f, "AddMessage")
-	end
-	f.downButton:Hide()
+	self:Unhook(f, "AddMessage")
+	if bottomButtons[f] then bottomButtons[f]:Hide() end
 end
 
 function mod:DisableBottomButton()
@@ -235,33 +212,33 @@ function mod:DisableBottomButton()
 end
 
 function mod:ScrollUp(frame)
-	if not frame.downButton then return end
-	frame.downButton:Show()
-	frame.downButton:UnlockHighlight()
+	if not bottomButtons[frame] then return end
+	bottomButtons[frame]:Show()
+	bottomButtons[frame]:UnlockHighlight()
 end
 
 function mod:ScrollDown(frame)
-	if not frame.downButton then return end
+	if not bottomButtons[frame] then return end
 	if frame:AtBottom() then
-		frame.downButton:Hide()
-		frame.downButton:UnlockHighlight()
+		bottomButtons[frame]:Hide()
+		bottomButtons[frame]:UnlockHighlight()
 	end
 end
 
 function mod:ScrollDownForce(frame)
-	if not frame.downButton then return end
-	frame.downButton:Hide()
-	frame.downButton:UnlockHighlight()
+	if not bottomButtons[frame] then return end
+	bottomButtons[frame]:Hide()
+	bottomButtons[frame]:UnlockHighlight()
 end
 
 function mod:AddMessage(frame, text, ...)
-	if not frame.downButton then return end
+	if not bottomButtons[frame] then return end
 	if not frame:AtBottom() then
-		frame.downButton:Show()
-		frame.downButton:LockHighlight()
+		bottomButtons[frame]:Show()
+		bottomButtons[frame]:LockHighlight()
 	else
-		frame.downButton:Hide()
-		frame.downButton:UnlockHighlight()
+		bottomButtons[frame]:Hide()
+		bottomButtons[frame]:UnlockHighlight()
 	end
 end
 

@@ -158,7 +158,10 @@ function mod:SetFont(cf, font, size, outline)
 end
 
 function mod:SetFrameFont(cf, font, size, outline)
-	local f = "FRAME_" .. cf:GetName():match("%d+")
+	if not cf or not cf.GetName or not cf.GetFont or not cf.SetFont then return end
+	local idx = cf:GetName() and cf:GetName():match("%d+")
+	if not idx then return end
+	local f = "FRAME_" .. idx
 	local prof = self.db.profile.frames[f]
 	local profFont = nil
 	if prof then
@@ -173,7 +176,9 @@ function mod:SetFrameFont(cf, font, size, outline)
 	font = Media:Fetch("font", font or profFont or self.db.profile.font or fontstring)
 	size = size or prof.fontsize or self.db.profile.fontsize or s
 	outline = outline or prof.outline or self.db.profile.outline or m
-	cf:SetFont(font, size, outline)
+	if font and size then
+		cf:SetFont(font, size, outline)
+	end
 end
 
 function mod:GetOptions()

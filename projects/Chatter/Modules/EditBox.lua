@@ -8,6 +8,7 @@ mod.toggleLabel = L["Edit Box Polish"]
 
 local Media = LibStub("LibSharedMedia-3.0")
 local backgrounds, borders, fonts = {}, {}, {}
+local dragLeft, dragRight, backdropFrames, movedByChatter = {}, {}, {}, {}
 local CreateFrame = _G.CreateFrame
 local max = _G.max
 local pairs = _G.pairs
@@ -25,14 +26,24 @@ local VALID_ATTACH_POINTS = {
 local function updateEditBox(method, ...)
 	for i = 1, NUM_CHAT_WINDOWS do
 		local f = _G["ChatFrame" .. i .. "EditBox"]
-		f[method](f, ...)
+		if f and f[method] then
+			f[method](f, ...)
+		end
 	end
 	for index,name in ipairs(mod.TempChatFrames) do
 		local cf = _G[name.."EditBox"]
-		if cf then
+		if cf and cf[method] then
 			cf[method](cf,...)
 		end
 	end
+end
+
+local function isEditBoxActive(frame)
+	if not frame then return false end
+	if frame.HasFocus and frame:HasFocus() then return true end
+	local active = (ChatFrameUtil and ChatFrameUtil.GetActiveWindow and ChatFrameUtil.GetActiveWindow())
+		or (_G.ChatEdit_GetActiveWindow and _G.ChatEdit_GetActiveWindow())
+	return active == frame
 end
 
 local options = {
@@ -154,14 +165,21 @@ local options = {
 		set = function(info, v)
 			mod.db.profile.colorByChannel = v
 			if v then
-				mod:RawHook("ChatEdit_UpdateHeader", "SetBorderByChannel", true)
+				if ChatFrameUtil and ChatFrameUtil.UpdateHeader and not mod:IsHooked(ChatFrameUtil, "UpdateHeader") then
+					mod:SecureHook(ChatFrameUtil, "UpdateHeader", "SetBorderByChannel")
+				elseif _G.ChatEdit_UpdateHeader and not mod:IsHooked("ChatEdit_UpdateHeader") then
+					mod:SecureHook("ChatEdit_UpdateHeader", "SetBorderByChannel")
+				end
 			else
+				if ChatFrameUtil and mod:IsHooked(ChatFrameUtil, "UpdateHeader") then
+					mod:Unhook(ChatFrameUtil, "UpdateHeader")
+				end
 				if mod:IsHooked("ChatEdit_UpdateHeader") then
 					mod:Unhook("ChatEdit_UpdateHeader")
-					local c = mod.db.profile.borderColor
-					for _, frame in ipairs(mod.frames) do
-						frame:SetBackdropBorderColor(c.r, c.g, c.b, c.a)
-					end
+				end
+				local c = mod.db.profile.borderColor
+				for _, frame in ipairs(mod.frames) do
+					frame:SetBackdropBorderColor(c.r, c.g, c.b, c.a)
 				end
 			end
 		end
@@ -189,8 +207,10 @@ local options = {
 			mod.db.profile.font = v
 			for i = 1, NUM_CHAT_WINDOWS do
 				local ff = _G["ChatFrame"..i.."EditBox"]
-				local _, s, m = ff:GetFont()
-				ff:SetFont(Media:Fetch("font", v), s, m)
+				if ff then
+					local _, s, m = ff:GetFont()
+					ff:SetFont(Media:Fetch("font", v), s, m)
+				end
 			end
 		end
 	},
@@ -227,9 +247,11 @@ local defaults = {
 		font = (function()
 			for i = 1, NUM_CHAT_WINDOWS do
 				local ff = _G["ChatFrame"..i.."EditBox"]
-				local f = ff:GetFont()
-				for k,v in pairs(Media:HashTable("font")) do
-					if v == f then return k end
+				if ff then
+					local f = ff:GetFont()
+					for k,v in pairs(Media:HashTable("font")) do
+						if v == f then return k end
+					end
 				end
 			end
 		end)()
@@ -255,64 +277,62 @@ function mod:LibSharedMedia_Registered(mediaType, key)
 	end
 end
 
-function mod:OnInitialize()
-	self.db = Chatter.db:RegisterNamespace("EditBox", defaults)
-	Media.RegisterCallback(mod, "LibSharedMedia_Registered")
-	self.frames = {}
-	self:LibSharedMedia_Registered()
-	for i = 1, NUM_CHAT_WINDOWS do
-		local parent = _G["ChatFrame"..i.."EditBox"]
-		if parent then
-			local frame = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate")
-			frame:SetFrameStrata("DIALOG")
-			frame:SetFrameLevel(max(0, parent:GetFrameLevel() - 1))
-			frame:SetAllPoints(parent)
-			frame:Hide()
-			parent.lDrag = CreateFrame("Frame", nil, parent)
-			parent.lDrag:SetWidth(15)
-			parent.lDrag:SetPoint("TOPLEFT", parent, "TOPLEFT")
-			parent.lDrag:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT")
-			parent.rDrag = CreateFrame("Frame", nil, parent)
-			parent.rDrag:SetWidth(15)
-			parent.rDrag:SetPoint("TOPRIGHT", parent, "TOPRIGHT")
-			parent.rDrag:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT")
-			parent.lDrag.left = true
-			parent.frame = frame
-			frame.editBox = parent
-			tinsert(self.frames, frame)
-		end
-	end
-end
-
-function mod:Decorate(chatframe)
-	local parent = _G[chatframe:GetName().."EditBox"]
-	if not parent then return end
+local function ensureEditBoxFrames(parent)
+	if not parent then return nil end
+	if backdropFrames[parent] then return backdropFrames[parent] end
 	local frame = CreateFrame("Frame", nil, parent, BackdropTemplateMixin and "BackdropTemplate")
 	frame:SetFrameStrata("DIALOG")
 	frame:SetFrameLevel(max(0, parent:GetFrameLevel() - 1))
 	frame:SetAllPoints(parent)
-	parent.lDrag = CreateFrame("Frame", nil, parent)
-	parent.lDrag:SetWidth(15)
-	parent.lDrag:SetPoint("TOPLEFT", parent, "TOPLEFT")
-	parent.lDrag:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT")
-	parent.rDrag = CreateFrame("Frame", nil, parent)
-	parent.rDrag:SetWidth(15)
-	parent.rDrag:SetPoint("TOPRIGHT", parent, "TOPRIGHT")
-	parent.rDrag:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT")
-	parent.lDrag.left = true
-	parent.frame = frame
+	frame:Hide()
+	local lDrag = CreateFrame("Frame", nil, parent)
+	lDrag:SetWidth(15)
+	lDrag:SetPoint("TOPLEFT", parent, "TOPLEFT")
+	lDrag:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT")
+	lDrag.left = true
+	local rDrag = CreateFrame("Frame", nil, parent)
+	rDrag:SetWidth(15)
+	rDrag:SetPoint("TOPRIGHT", parent, "TOPRIGHT")
+	rDrag:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT")
+	dragLeft[parent] = lDrag
+	dragRight[parent] = rDrag
+	backdropFrames[parent] = frame
 	frame.editBox = parent
-	tinsert(self.frames, frame)
-	local name = chatframe:GetName()
-	local f = _G[name.."EditBox"]
+	tinsert(mod.frames, frame)
+	return frame
+end
+
+local function hookEditBoxFocus(f)
+	if not f then return end
+	if not mod:IsHooked(f, "OnEditFocusGained") then
+		mod:SecureHookScript(f, "OnEditFocusGained")
+	end
+	if not mod:IsHooked(f, "OnEditFocusLost") then
+		mod:SecureHookScript(f, "OnEditFocusLost")
+	end
+end
+
+function mod:OnInitialize()
+	self.db = Chatter.db:RegisterNamespace("EditBox", defaults)
+	self.frames = {}
+	if Chatter:UsesNativeControl(self:GetName()) then return end
+	Media.RegisterCallback(mod, "LibSharedMedia_Registered")
+end
+
+function mod:Decorate(chatframe)
+	local name = chatframe and chatframe:GetName()
+	local f = name and _G[name.."EditBox"]
+	if not f then return end
+	local frame = ensureEditBoxFrames(f)
 	if _G[name.."EditBoxLeft"] then _G[name.."EditBoxLeft"]:Hide() end
 	if _G[name.."EditBoxRight"] then _G[name.."EditBoxRight"]:Hide() end
 	if _G[name.."EditBoxMid"] then _G[name.."EditBoxMid"]:Hide() end
 	if _G[name.."EditBoxFocusLeft"] then _G[name.."EditBoxFocusLeft"]:SetTexture(nil) end
 	if _G[name.."EditBoxFocusRight"] then _G[name.."EditBoxFocusRight"]:SetTexture(nil) end
 	if _G[name.."EditBoxFocusMid"] then _G[name.."EditBoxFocusMid"]:SetTexture(nil) end
-	f:Hide()
+	if not isEditBoxActive(f) then f:Hide() end
 	frame:Show()
+	hookEditBoxFocus(f)
 	local font, s, m = f:GetFont()
 	f:SetFont(Media:Fetch("font", self.db.profile.font), s, m)
 	self:SetAttach(nil, self.db.profile.editX, self.db.profile.editY, self.db.profile.editW)
@@ -321,11 +341,14 @@ function mod:Decorate(chatframe)
 end
 
 function mod:OnEnable()
+	self.frames = self.frames or {}
+	Media.RegisterCallback(mod, "LibSharedMedia_Registered")
 	self:LibSharedMedia_Registered()
 	updateEditBox("SetAltArrowKeyMode", mod.db.profile.useAlt)
 	for i = 1, NUM_CHAT_WINDOWS do
 		local f = _G["ChatFrame"..i.."EditBox"]
 		if f then
+			local frame = ensureEditBoxFrames(f)
 			if _G["ChatFrame"..i.."EditBoxLeft"] then _G["ChatFrame"..i.."EditBoxLeft"]:Hide() end
 			if _G["ChatFrame"..i.."EditBoxRight"] then _G["ChatFrame"..i.."EditBoxRight"]:Hide() end
 			if _G["ChatFrame"..i.."EditBoxMid"] then _G["ChatFrame"..i.."EditBoxMid"]:Hide() end
@@ -334,8 +357,9 @@ function mod:OnEnable()
 				if _G["ChatFrame"..i.."EditBoxFocusRight"] then _G["ChatFrame"..i.."EditBoxFocusRight"]:SetTexture(nil) end
 				if _G["ChatFrame"..i.."EditBoxFocusMid"] then _G["ChatFrame"..i.."EditBoxFocusMid"]:SetTexture(nil) end
 			end
-			f:Hide()
-			if self.frames[i] then self.frames[i]:Show() end
+			if not isEditBoxActive(f) then f:Hide() end
+			if frame then frame:Show() end
+			hookEditBoxFocus(f)
 			local font, s, m = f:GetFont()
 			f:SetFont(Media:Fetch("font", self.db.profile.font), s, m)
 			self:SetAttach(nil, self.db.profile.editX, self.db.profile.editY, self.db.profile.editW)
@@ -344,6 +368,7 @@ function mod:OnEnable()
 	for index,name in ipairs(self.TempChatFrames) do
 		local f = _G[name.."EditBox"]
 		if f then
+			local frame = ensureEditBoxFrames(f)
 			if _G[name.."EditBoxLeft"] then _G[name.."EditBoxLeft"]:Hide() end
 			if _G[name.."EditBoxRight"] then _G[name.."EditBoxRight"]:Hide() end
 			if _G[name.."EditBoxMid"] then _G[name.."EditBoxMid"]:Hide() end
@@ -352,8 +377,9 @@ function mod:OnEnable()
 				if _G[name.."EditBoxFocusRight"] then _G[name.."EditBoxFocusRight"]:SetTexture(nil) end
 				if _G[name.."EditBoxFocusMid"] then _G[name.."EditBoxFocusMid"]:SetTexture(nil) end
 			end
-			f:Hide()
-			if self.frames[NUM_CHAT_WINDOWS+index] then self.frames[NUM_CHAT_WINDOWS+index]:Show() end
+			if not isEditBoxActive(f) then f:Hide() end
+			if frame then frame:Show() end
+			hookEditBoxFocus(f)
 			local font, s, m = f:GetFont()
 			f:SetFont(Media:Fetch("font", self.db.profile.font), s, m)
 			self:SetAttach(nil, self.db.profile.editX, self.db.profile.editY, self.db.profile.editW)
@@ -363,16 +389,29 @@ function mod:OnEnable()
 	for index,frame in ipairs(self.frames) do
 		frame:Show()
 	end
-	if _G.ChatEdit_DeactivateChat then
+	if ChatFrameUtil and ChatFrameUtil.ActivateChat then
+		self:SecureHook(ChatFrameUtil, "ActivateChat", "ChatEdit_ActivateChat")
+	elseif _G.ChatEdit_ActivateChat then
+		self:SecureHook("ChatEdit_ActivateChat")
+	end
+	if ChatFrameUtil and ChatFrameUtil.DeactivateChat then
+		self:SecureHook(ChatFrameUtil, "DeactivateChat", "ChatEdit_DeactivateChat")
+	elseif _G.ChatEdit_DeactivateChat then
 		self:SecureHook("ChatEdit_DeactivateChat")
 	end
-	if _G.ChatEdit_SetLastActiveWindow then
+	if ChatFrameUtil and ChatFrameUtil.SetLastActiveWindow then
+		self:SecureHook(ChatFrameUtil, "SetLastActiveWindow", "ChatEdit_SetLastActiveWindow")
+	elseif _G.ChatEdit_SetLastActiveWindow then
 		self:SecureHook("ChatEdit_SetLastActiveWindow")
 	end
 	self:SetBackdrop()
 	self:UpdateHeight()
-	if self.db.profile.colorByChannel and _G.ChatEdit_UpdateHeader then
-		self:RawHook("ChatEdit_UpdateHeader", "SetBorderByChannel", true)
+	if self.db.profile.colorByChannel then
+		if ChatFrameUtil and ChatFrameUtil.UpdateHeader then
+			self:SecureHook(ChatFrameUtil, "UpdateHeader", "SetBorderByChannel")
+		elseif _G.ChatEdit_UpdateHeader then
+			self:SecureHook("ChatEdit_UpdateHeader", "SetBorderByChannel")
+		end
 	end
 	if _G.FCF_Tab_OnClick then
 		self:SecureHook("FCF_Tab_OnClick")
@@ -389,6 +428,7 @@ function mod:FCF_Tab_OnClick(frame,button)
 end
 
 function mod:OnDisable()
+	self:UnhookAll()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local f = _G["ChatFrame"..i.."EditBox"]
 		if f then
@@ -396,8 +436,9 @@ function mod:OnDisable()
 			if _G["ChatFrame"..i.."EditBoxRight"] then _G["ChatFrame"..i.."EditBoxRight"]:Show() end
 			if _G["ChatFrame"..i.."EditBoxMid"] then _G["ChatFrame"..i.."EditBoxMid"]:Show() end
 			f:SetAltArrowKeyMode(true)
+			f:SetAlpha(1)
 			f:EnableMouse(true)
-			if f.frame then f.frame:Hide() end
+			if backdropFrames[f] then backdropFrames[f]:Hide() end
 			self:SetAttach("BOTTOM")
 			f:SetFont(Media:Fetch("font", defaults.profile.font), 14, "")
 		end
@@ -409,33 +450,58 @@ function mod:OnDisable()
 			if _G[name.."EditBoxRight"] then _G[name.."EditBoxRight"]:Show() end
 			if _G[name.."EditBoxMid"] then _G[name.."EditBoxMid"]:Show() end
 			f:SetAltArrowKeyMode(true)
+			f:SetAlpha(1)
 			f:EnableMouse(true)
-			if f.frame then f.frame:Hide() end
+			if backdropFrames[f] then backdropFrames[f]:Hide() end
 			self:SetAttach("BOTTOM")
 			f:SetFont(Media:Fetch("font", defaults.profile.font), 14, "")
 		end
 	end
-	if self:IsHooked("ChatEdit_UpdateHeader","SetBorderByChannel") then
-		self:Unhook("ChatEdit_UpdateHeader","SetBorderByChannel")
-	end
-	if self:IsHooked("FCF_Tab_OnClick") then
-		self:Unhook("FCF_Tab_OnClick")
+end
+
+function mod:OnEditFocusGained(frame)
+	if not frame or not self:IsEnabled() then return end
+	frame:SetAlpha(1)
+	frame:EnableMouse(true)
+	local bg = backdropFrames[frame]
+	if bg then bg:Show() end
+end
+
+function mod:OnEditFocusLost(frame)
+	if not frame or not self:IsEnabled() then return end
+	if self.db.profile.hideDialog and frame:IsShown() and not isEditBoxActive(frame) then
+		frame:SetAlpha(0)
+		frame:EnableMouse(false)
 	end
 end
 
--- changed the Hide to SetAlpha(0), the new ChatSystem OnHide handlers go though some looping
--- when in IM style and Classic style, cause heavy delays on the chat edit box.
+function mod:ChatEdit_ActivateChat(frame)
+	if not frame then return end
+	frame:SetAlpha(1)
+	frame:EnableMouse(true)
+	local bg = backdropFrames[frame]
+	if bg then bg:Show() end
+end
+
+-- Keep active edit boxes visible (alpha 1) even when Blizzard calls
+-- SetLastActiveWindow after Show() in 11.x / 12.x / Forever.
 function mod:ChatEdit_SetLastActiveWindow(frame)
-	if self.db.profile.hideDialog and frame:IsShown() then
+	if not frame then return end
+	if isEditBoxActive(frame) then
+		frame:SetAlpha(1)
+		frame:EnableMouse(true)
+	elseif self.db.profile.hideDialog and frame:IsShown() then
 		frame:SetAlpha(0)
+		frame:EnableMouse(false)
 	else
 		frame:SetAlpha(1)
+		frame:EnableMouse(true)
 	end
-	frame:EnableMouse(true)
 end
 
 function mod:ChatEdit_DeactivateChat(frame)
-	if self.db.profile.hideDialog and frame:IsShown() then
+	if not frame then return end
+	if self.db.profile.hideDialog and frame:IsShown() and not isEditBoxActive(frame) then
 		frame:SetAlpha(0)
 		frame:EnableMouse(false)
 	end
@@ -467,8 +533,7 @@ function mod:SetBackdrop()
 	end
 end
 
-function mod:SetBorderByChannel(...)
-	self.hooks.ChatEdit_UpdateHeader(...)
+function mod:SetBorderByChannel()
 	for index, frame in ipairs(self.frames) do
 		local f = frame.editBox or _G["ChatFrame"..index.."EditBox"]
 		if f and frame.SetBackdropBorderColor then
@@ -526,112 +591,86 @@ do
 		mod.db.profile.editW = parent:GetWidth()
 	end
 
-	function mod:SetAttach(val, x, y, w)
-		for i = 1, NUM_CHAT_WINDOWS do
-			local frame = _G["ChatFrame" .. i .. "EditBox"]
-			local val = val or self.db.profile.attach
-			if not x and val == "FREE" then
-				if self.db.profile.editX and self.db.profile.editY then
-					x, y, w = self.db.profile.editX, self.db.profile.editY, self.db.profile.editW
-				else
-					x, y, w = frame:GetLeft(), frame:GetTop(), max(frame:GetWidth(), (frame:GetRight() or 0) - (frame:GetLeft() or 0))
-				end
+	local function applyAttach(frame, chatFrame, val, x, y, w, isFirst)
+		if not frame then return end
+		local lDrag, rDrag = dragLeft[frame], dragRight[frame]
+		if not x and val == "FREE" then
+			if mod.db.profile.editX and mod.db.profile.editY then
+				x, y, w = mod.db.profile.editX, mod.db.profile.editY, mod.db.profile.editW
+			else
+				x, y, w = frame:GetLeft(), frame:GetTop(), max(frame:GetWidth(), (frame:GetRight() or 0) - (frame:GetLeft() or 0))
 			end
-			if not w or w < 10 then w = 100 end
-			frame:ClearAllPoints()
-			-- Turn off clamping
-			if val ~= "FREE" then
-				frame:SetMovable(false)
-				frame.lDrag:EnableMouse(false)
-				frame.rDrag:EnableMouse(false)
+		end
+		if not w or w < 10 then w = 100 end
+		frame:ClearAllPoints()
+		frame:SetClampedToScreen(true)
+		if val ~= "FREE" then
+			frame:SetMovable(false)
+			if lDrag then
+				lDrag:EnableMouse(false)
+				lDrag:SetScript("OnMouseDown", nil)
+				lDrag:SetScript("OnMouseUp", nil)
+			end
+			if rDrag then
+				rDrag:EnableMouse(false)
+				rDrag:SetScript("OnMouseDown", nil)
+				rDrag:SetScript("OnMouseUp", nil)
+			end
+			if movedByChatter[frame] then
 				frame:SetScript("OnMouseDown", nil)
 				frame:SetScript("OnMouseUp", nil)
-				frame.lDrag:EnableMouse(false)
-				frame.rDrag:EnableMouse(false)
-				frame.lDrag:SetScript("OnMouseDown", nil)
-				frame.rDrag:SetScript("OnMouseDown", nil)
-				frame.lDrag:SetScript("OnMouseUp", nil)
-				frame.rDrag:SetScript("OnMouseUp", nil)
+				movedByChatter[frame] = nil
 			end
+		end
 
-			if val == "TOP" then
-				-- When on top we need to prevent left clicking from activating the edit box.
-				frame:SetPoint("BOTTOMLEFT", frame.chatFrame, "TOPLEFT", 0, 3)
-				frame:SetPoint("BOTTOMRIGHT", frame.chatFrame, "TOPRIGHT", 0, 3)
-			elseif val == "BOTTOM" then
-				frame:SetPoint("TOPLEFT", frame.chatFrame, "BOTTOMLEFT", 0, -8)
-				frame:SetPoint("TOPRIGHT", frame.chatFrame, "BOTTOMRIGHT", 0, -8)
-			elseif val == "FREE" then
-				if i == 1 then
-					frame:SetFrameLevel(frame:GetFrameLevel()+1)
-				end
-				frame:EnableMouse(true)
-				frame:SetMovable(true)
-				frame:SetResizable(true)
-				frame:SetScript("OnMouseDown", startMoving)
-				frame:SetScript("OnMouseUp", stopMoving)
-				frame:SetWidth(w)
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
-				frame:SetResizeBounds(40, 1)
+		if val == "TOP" then
+			frame:SetPoint("BOTTOMLEFT", chatFrame, "TOPLEFT", 0, 3)
+			frame:SetPoint("BOTTOMRIGHT", chatFrame, "TOPRIGHT", 0, 3)
+		elseif val == "BOTTOM" then
+			frame:SetPoint("TOPLEFT", chatFrame, "BOTTOMLEFT", 0, -8)
+			frame:SetPoint("TOPRIGHT", chatFrame, "BOTTOMRIGHT", 0, -8)
+		elseif val == "FREE" then
+			if isFirst then
+				frame:SetFrameLevel(frame:GetFrameLevel()+1)
+			end
+			frame:EnableMouse(true)
+			frame:SetMovable(true)
+			frame:SetResizable(true)
+			frame:SetScript("OnMouseDown", startMoving)
+			frame:SetScript("OnMouseUp", stopMoving)
+			movedByChatter[frame] = true
+			frame:SetWidth(w)
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x or 0, y or 0)
+			frame:SetResizeBounds(40, 1)
 
-				frame.lDrag:EnableMouse(true)
-				frame.rDrag:EnableMouse(true)
+			if lDrag then
+				lDrag:EnableMouse(true)
+				lDrag:SetScript("OnMouseDown", startDragging)
+				lDrag:SetScript("OnMouseUp", stopDragging)
+			end
+			if rDrag then
+				rDrag:EnableMouse(true)
+				rDrag:SetScript("OnMouseDown", startDragging)
+				rDrag:SetScript("OnMouseUp", stopDragging)
+			end
+		elseif val == "LOCK" then
+			frame:SetWidth(mod.db.profile.editW or w)
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", mod.db.profile.editX or x or 0, mod.db.profile.editY or y or 0)
+		end
+	end
 
-				frame.lDrag:SetScript("OnMouseDown", startDragging)
-				frame.rDrag:SetScript("OnMouseDown", startDragging)
-
-				frame.lDrag:SetScript("OnMouseUp", stopDragging)
-				frame.rDrag:SetScript("OnMouseUp", stopDragging)
-			elseif val == "LOCK" then
-				frame:SetWidth(self.db.profile.editW or w)
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", self.db.profile.editX or x, self.db.profile.editY or y)
+	function mod:SetAttach(val, x, y, w)
+		local attach = val or self.db.profile.attach
+		for i = 1, NUM_CHAT_WINDOWS do
+			local frame = _G["ChatFrame" .. i .. "EditBox"]
+			if frame then
+				applyAttach(frame, frame.chatFrame or _G["ChatFrame" .. i], attach, x, y, w, i == 1)
 			end
 		end
 		for index,name in ipairs(self.TempChatFrames) do
 			local frame = _G[name .. "EditBox"]
-			local val = val or self.db.profile.attach
-			if not x and val == "FREE" then
-				x, y, w = frame:GetLeft(), frame:GetTop(), max(frame:GetWidth(), (frame:GetRight() or 0) - (frame:GetLeft() or 0))
-			end
-			if not w or w < 10 then w = 100 end
-			frame:ClearAllPoints()
-			if val ~= "FREE" then
-				frame:SetMovable(false)
-				frame.lDrag:EnableMouse(false)
-				frame.rDrag:EnableMouse(false)
-				frame:SetScript("OnMouseDown", nil)
-				frame:SetScript("OnMouseUp", nil)
-				frame.lDrag:EnableMouse(false)
-				frame.rDrag:EnableMouse(false)
-				frame.lDrag:SetScript("OnMouseDown", nil)
-				frame.rDrag:SetScript("OnMouseDown", nil)
-				frame.lDrag:SetScript("OnMouseUp", nil)
-				frame.rDrag:SetScript("OnMouseUp", nil)
-			end
-			if val == "TOP" then
-				frame:SetPoint("BOTTOMLEFT", _G[name], "TOPLEFT", 0, 3)
-				frame:SetPoint("BOTTOMRIGHT", _G[name], "TOPRIGHT", 0, 3)
-			elseif val == "BOTTOM" then
-				frame:SetPoint("TOPLEFT", _G[name], "BOTTOMLEFT", 0, -8)
-				frame:SetPoint("TOPRIGHT", _G[name], "BOTTOMRIGHT", 0, -8)
-			elseif val == "FREE" then
-				frame:EnableMouse(true)
-				frame:SetMovable(true)
-				frame:SetResizable(true)
-				frame:SetScript("OnMouseDown", startMoving)
-				frame:SetScript("OnMouseUp", stopMoving)
-				frame:SetWidth(w)
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
-				frame:SetResizeBounds(40, 1)
-				frame.lDrag:EnableMouse(true)
-				frame.rDrag:EnableMouse(true)
-				frame.lDrag:SetScript("OnMouseDown", startDragging)
-				frame.rDrag:SetScript("OnMouseDown", startDragging)
-				frame.lDrag:SetScript("OnMouseUp", stopDragging)
-				frame.rDrag:SetScript("OnMouseUp", stopDragging)
-			elseif val == "LOCK" then
-				frame:SetWidth(self.db.profile.editW or w)
-				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", self.db.profile.editX or x, self.db.profile.editY or y)
+			if frame then
+				applyAttach(frame, _G[name], attach, x, y, w, false)
 			end
 		end
 	end
@@ -644,10 +683,14 @@ end
 function mod:UpdateHeight()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local ff = _G["ChatFrame"..i.."EditBox"]
-		ff:SetHeight(mod.db.profile.height)
+		if ff then
+			ff:SetHeight(mod.db.profile.height)
+		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local ff = _G[name.."EditBox"]
-		ff:SetHeight(mod.db.profile.height)
+		if ff then
+			ff:SetHeight(mod.db.profile.height)
+		end
 	end
 end

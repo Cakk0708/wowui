@@ -10,7 +10,7 @@ local gsub = string.gsub
 local ipairs = ipairs
 local fmt = string.format
 local sub = string.sub
-local InviteUnit = C_PartyInfo.InviteUnit
+local InviteUnit = C_PartyInfo and C_PartyInfo.InviteUnit or _G.InviteUnit
 local next = next
 local type = type
 local IsAltKeyDown = IsAltKeyDown
@@ -42,8 +42,8 @@ local options = {
 		name = L["Alt-click name to invite"],
 		width = "double",
 		desc = L["Lets you alt-click player names to invite them to your party."],
-		get = function() return mod.db.profile.altClickToinvite end,
-		set = function(i, v) mod.db.profile.altClickToinvite = v end
+		get = function() return mod.db.profile.altClickToInvite end,
+		set = function(i, v) mod.db.profile.altClickToInvite = v end
 	}
 }
 
@@ -56,28 +56,67 @@ local defaults = {
 
 local words
 
-local valid_events = {
-	CHAT_MSG_SAY = true,
-	CHAT_MSG_CHANNEL = true,
-	CHAT_MSG_WHISPER = true,
-	CHAT_MSG_OFFICER = true,
-	CHAT_MSG_GUILD = true
+local filterEvents = {
+	"CHAT_MSG_SAY",
+	"CHAT_MSG_CHANNEL",
+	"CHAT_MSG_WHISPER",
+	"CHAT_MSG_OFFICER",
+	"CHAT_MSG_GUILD",
 }
+
+local style = "|cffffffff|Hinvite:%s|h[%s]|h|r"
+local currentSender
+local linkMatched
+
+local function addLinks(m, t, p)
+	if words and words[t:lower()] and p ~= "_" then
+		linkMatched = true
+		return fmt(style, currentSender, t) .. p
+	end
+	return m
+end
+
+local function replaceOutsideLinks(text)
+	if not text:find("|H", 1, true) then
+		return gsub(text, "(([%w\128-\255]+)(.?))", addLinks)
+	end
+	local out = {}
+	local pos = 1
+	local len = #text
+	while pos <= len do
+		local s, e = text:find("|H.-|h.-|h", pos)
+		if s then
+			if s > pos then
+				out[#out + 1] = gsub(sub(text, pos, s - 1), "(([%w\128-\255]+)(.?))", addLinks)
+			end
+			out[#out + 1] = sub(text, s, e)
+			pos = e + 1
+		else
+			out[#out + 1] = gsub(sub(text, pos), "(([%w\128-\255]+)(.?))", addLinks)
+			break
+		end
+	end
+	return table.concat(out)
+end
+
+local function filterMessage(frame, event, msg, sender, ...)
+	if not words or not msg or not sender or Chatter.IsSecretValue(msg) or Chatter.IsSecretValue(sender) then
+		return false
+	end
+	if type(msg) ~= "string" or type(sender) ~= "string" or sender == "" then
+		return false
+	end
+	currentSender = sender
+	linkMatched = false
+	local newMsg = replaceOutsideLinks(msg)
+	if linkMatched then
+		return false, newMsg, sender, ...
+	end
+	return false
+end
 
 function mod:OnInitialize()
 	self.db = Chatter.db:RegisterNamespace(self:GetName(), defaults)
-end
-
-function mod:Decorate(frame)
-	self:RawHook(frame, "AddMessage", true)
-end
-
-local _, chatEvent, chatEventTarget
-
-function mod:ChatFrame_MessageEventHandler(frame, event, ...)
-	chatEvent = event
-	_, chatEventTarget = ...
-	return self.hooks["ChatFrame_MessageEventHandler"](frame, event, ...)
 end
 
 function mod:OnEnable()
@@ -86,45 +125,38 @@ function mod:OnEnable()
 		words[L["invite"]] = L["invite"]
 		words[L["inv"]] = L["inv"]
 	end
-	for i = 1, NUM_CHAT_WINDOWS do
-		local cf = _G["ChatFrame" .. i]
-		if cf ~= COMBATLOG then
-			self:RawHook(cf, "AddMessage", true)
-		end
+	for _, event in ipairs(filterEvents) do
+		Chatter.AddMessageEventFilter(event, filterMessage)
 	end
-	for index,name in ipairs(self.TempChatFrames) do
-		local cf = _G[name]
-		if cf then
-			self:RawHook(cf, "AddMessage", true)
-		end
-	end
-	if _G.ChatFrame_MessageEventHandler then
-		self:RawHook("ChatFrame_MessageEventHandler", true)
-	end
-	if _G.ChatFrame_OnHyperlinkShow then
+	if _G.SetItemRef then
+		self:SecureHook("SetItemRef", "OnSetItemRef")
+	elseif _G.ChatFrame_OnHyperlinkShow then
 		self:RawHook("ChatFrame_OnHyperlinkShow", true)
 	end
 end
 
-local style = "|cffffffff|Hinvite:%s|h[%s]|h|r"
-
-local function addLinks(m, t, p)
-	if words[t:lower()] and p ~= "_" then
-		t = fmt(style, chatEventTarget, t)
-		return t .. p
+function mod:OnDisable()
+	for _, event in ipairs(filterEvents) do
+		Chatter.RemoveMessageEventFilter(event, filterMessage)
 	end
-	return m
 end
 
-function mod:AddMessage(frame, text, ...)
-	if not text or Chatter.IsSecretValue(text) or Chatter.IsSecretValue(chatEventTarget) then
-		return self.hooks[frame].AddMessage(frame, text, ...)
+function mod:OnSetItemRef(linkData, link, button)
+	if not self:IsEnabled() or not linkData or Chatter.IsSecretValue(linkData) or type(linkData) ~= "string" then
+		return
 	end
-	if valid_events[chatEvent] and type(chatEventTarget) == "string" then
-		text = gsub(text, "((%w+)(.?))", addLinks)
+	local linkType = sub(linkData, 1, 6)
+	if IsAltKeyDown() and linkType == "player" and self.db.profile.altClickToInvite then
+		local name = match(linkData, "player:([^:]+)")
+		if name and name ~= "" then
+			InviteUnit(name)
+		end
+	elseif linkType == "invite" then
+		local name = sub(linkData, 8)
+		if name and name ~= "" then
+			InviteUnit(name)
+		end
 	end
-
-	return self.hooks[frame].AddMessage(frame, text, ...)
 end
 
 function mod:ChatFrame_OnHyperlinkShow(frame, linkData, link, button)
