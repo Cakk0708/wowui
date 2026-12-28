@@ -356,3 +356,32 @@ L["Lets you copy URLs out of chat."] = true
 -- ./Tests/urlMatch.lua
 -- no localization
 
+-- ./Modules/GamepadVoice.lua
+L["Gamepad Voice Input"] = true
+L["Open/Focus Gamepad Voice Input"] = true
+L["Right Stick Hold (R3)"] = true
+L["Left Stick Hold (L3)"] = true
+L["View / Select Button"] = true
+L["Disabled (Use WoW Keybindings)"] = true
+L["Chat Window Bottom"] = true
+L["Chat Window Top"] = true
+L["Zero-taint voice input bar docked directly onto Chatter's chat window. Hold R3 with ChatterVoice.app running to speak, release R3 to paste, A to send, B to clear & close."] = true
+L["Open Voice Input Bar"] = true
+L["Open the docked voice input bar on the active chat window (out of combat)."] = true
+L["Dock the voice input bar directly onto Chatter's active chat window or float freely."] = true
+L["Show voice icon on chat window"] = true
+L["Show a small microphone button at the bottom-right corner of Chatter chat windows."] = true
+L["Sync channel with active chat tab"] = true
+L["Automatically select Guild, Party, Raid, or Whisper when opening voice input on a dedicated chat tab."] = true
+L["Auto-bind GamePad trigger out of combat"] = true
+L["Automatically bind the selected controller button out of combat and release it immediately when entering combat."] = true
+L["GamePad Trigger Button"] = true
+L["Controller button held down to speak (Push-to-Talk) out of combat."] = true
+L["Append when holding R3 again"] = true
+L["When disabled (default), holding R3 again replaces unsent text so re-speaking never concatenates old words."] = true
+L["Only cycle available channels"] = true
+L["Skip Party/Raid/Guild when not currently in a group or guild, and automatically add Reply Whisper or Friendly Target Whisper."] = true
+L["Include joined numbered channels"] = true
+L["Include joined public/world channels (such as [1. General] or World channel) at the end of the channel cycle."] = true
+
+

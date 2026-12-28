@@ -398,7 +398,19 @@ function Chatter:PrintDockStatus()
 end
 
 function Chatter:OpenConfig(input)
-    if input == "status" then return self:PrintDockStatus() end
+    if input == "status" then
+        self:PrintDockStatus()
+        local gv = self:GetModule("Gamepad Voice Input", true)
+        if gv and gv.PrintVoiceStatus then gv:PrintVoiceStatus() end
+        return
+    end
+    local voiceArg = type(input) == "string" and input:match("^voice%s*(.-)$")
+    if voiceArg ~= nil then
+        local gv = self:GetModule("Gamepad Voice Input", true)
+        if gv and gv.HandleSlashCommand then
+            return gv:HandleSlashCommand(voiceArg)
+        end
+    end
     local mode = type(input) == "string" and input:match("^native%s+(%a+)$")
     if mode == "on" or mode == "off" or mode == "auto" then
         self.db.profile.nativeGamepadChat = mode

@@ -1,0 +1,7 @@
+<Bindings>
+	<Binding name="CHATTER_VOICE_INPUT" header="CHATTER_VOICE_HEADER">
+		if Chatter_ToggleGamepadVoice then
+			Chatter_ToggleGamepadVoice()
+		end
+	</Binding>
+</Bindings>

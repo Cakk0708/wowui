@@ -30,5 +30,6 @@
 	<!-- <Script file="Modules\BNet.lua" /> -->
 	<Script file="Modules\ServerStorage.lua" />
 	<Script file="Modules\AllResize.lua" />
+	<Script file="Modules\GamepadVoice.lua" />
 	<Include file="Modules\ChatFrameBorders.xml" />
 </Ui>
