@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: ForeverAddonSets - 插件方案管理
+## Notes: Addon profile & pack manager docked to Blizzard's native AddonList, with per-row protection pins, dependency resolution, scene auto-prompts, and quick minimap switching.
+## Notes-zhCN: 基于原生插件列表扩展的插件配置管理器：支持方案切换与组合叠加、原生列表行常驻保护锁、依赖自动补全、进出副本场景提示、独立方案编辑器与小地图一键快切。
+## Author: ForeverAddonSets
+## Version: 1.0.0
+## SavedVariables: ForeverAddonSetsDB
+## SavedVariablesPerCharacter: ForeverAddonSetsCharDB
+
+AddonAPI.lua
+ProfileEngine.lua
+Core.lua
+SetEditor.lua
+SidePanel.lua
+SceneWatcher.lua
+SceneBanner.lua
+Minimap.lua
