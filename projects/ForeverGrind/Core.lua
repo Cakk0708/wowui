@@ -1,7 +1,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "1.2.1"
+NS.VERSION = "1.2.2"
 
 NS.DEFAULTS = {
     enabled = true,
@@ -55,6 +55,22 @@ local MAX_RECENT_HISTORY = 30
 -- Runtime-only session timestamps (not persisted across reloads)
 local lastTickTime = nil
 local lastActivityTime = nil
+
+function NS.IsGamePadEnabled()
+    if C_GamePad and C_GamePad.IsEnabled then
+        local ok, enabled = pcall(C_GamePad.IsEnabled)
+        if ok and enabled then
+            return true
+        end
+    end
+    if GetCVarBool then
+        local ok, enabled = pcall(GetCVarBool, "GamePadEnable")
+        if ok and enabled then
+            return true
+        end
+    end
+    return false
+end
 
 -- Stale session prompt state (runtime-only)
 local deferredPrompt = nil
@@ -1264,7 +1280,9 @@ driver:RegisterEvent("CHAT_MSG_COMBAT_XP_GAIN")
 driver:RegisterEvent("CHAT_MSG_MONEY")
 driver:RegisterEvent("CHAT_MSG_LOOT")
 driver:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+driver:RegisterEvent("PLAYER_REGEN_DISABLED")
 driver:RegisterEvent("PLAYER_REGEN_ENABLED")
+driver:RegisterEvent("GAME_PAD_ACTIVE_CHANGED")
 driver:RegisterEvent("UNIT_SPELLCAST_SENT")
 driver:RegisterEvent("UNIT_SPELLCAST_START")
 driver:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
@@ -1294,10 +1312,21 @@ driver:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
         end
     elseif event == "PLAYER_LOGOUT" then
         FlushElapsed()
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        if NS.OnConfirmDialogCombatChanged then
+            NS.OnConfirmDialogCombatChanged(true)
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
         ShowPendingPrompt()
+        if NS.OnConfirmDialogCombatChanged then
+            NS.OnConfirmDialogCombatChanged(false)
+        end
         if pendingTrackerSync then
             NS.SyncQuestTracker()
+        end
+    elseif event == "GAME_PAD_ACTIVE_CHANGED" then
+        if NS.OnConfirmDialogGamePadChanged then
+            NS.OnConfirmDialogGamePadChanged()
         end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
         local mobName, xp = ParseMobXPGain(arg1)
@@ -1454,6 +1483,10 @@ SlashCmdList["FOREVERGRIND"] = function(rawMsg)
     elseif cmd == "reset" then
         NS.ResetSession()
         NS.Print("已重置本次刷怪统计")
+    elseif cmd == "prompt" or cmd == "testprompt" then
+        if NS.ShowTestResetPrompt then
+            NS.ShowTestResetPrompt()
+        end
     elseif cmd == "detail" or cmd == "details" then
         if NS.ToggleDetailWindow then
             NS.ToggleDetailWindow()
@@ -1472,6 +1505,7 @@ SlashCmdList["FOREVERGRIND"] = function(rawMsg)
         NS.Print("  /fg detail    - 打开/关闭本次统计详情窗")
         NS.Print("  /fg pause     - 暂停/继续计时")
         NS.Print("  /fg reset     - 重置本次刷怪统计")
+        NS.Print("  /fg prompt    - 预览重置提示弹窗（测试手柄选择，不清除数据）")
         NS.Print("  /fg lock      - 锁定/解锁 HUD 位置")
         NS.Print("  /fg quest     - 切换是否隐藏系统任务追踪栏")
         NS.Print("  /fg instance  - 切换是否在副本内自动隐藏插件")

@@ -14,15 +14,192 @@ local function GetHUDWidth()
 end
 local detailFrame
 local confirmDialog
+local confirmBindingHandler
+local confirmBindingsActive = false
+
+local function IsGamePadEnabled()
+    return NS.IsGamePadEnabled and NS.IsGamePadEnabled() or false
+end
+
+local function CreateConfirmPadProxy(name, onClick)
+    local btn = CreateFrame("Button", name, UIParent)
+    btn:RegisterForClicks("AnyDown")
+    btn:SetScript("OnClick", onClick)
+    return btn
+end
+
+local function ClearConfirmGamepadBindings()
+    confirmBindingsActive = false
+    if not confirmBindingHandler then
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+    confirmBindingHandler:Execute([[self:ClearBindings()]])
+end
 
 -- Keep confirmation and dismissal local to the addon.
 local function CloseConfirmDialog(f, callback)
+    if not f then
+        return
+    end
     f._mode = nil
     f._onAccept = nil
     f._onCancel = nil
+    f._cancelHint = nil
+    ClearConfirmGamepadBindings()
     f:Hide()
     if callback then
         callback()
+    end
+end
+
+local function UpdateConfirmDialogLayout(f)
+    if not f then
+        return
+    end
+    local gpEnabled = IsGamePadEnabled()
+    local inCombat = InCombatLockdown and InCombatLockdown() or false
+    local textHeight = f.msg:GetStringHeight() or 36
+
+    f.btnAccept:ClearAllPoints()
+    f.btnCancel:ClearAllPoints()
+
+    if gpEnabled then
+        f.btnAccept:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 32)
+        f.btnCancel:SetPoint("BOTTOMLEFT", f, "BOTTOM", 8, 32)
+        f:SetHeight(math.max(164, math.ceil(textHeight) + 120))
+        if inCombat then
+            f.focusBorder:Hide()
+            f.gamepadHint:SetText("|cffffaa44战斗中：手柄按键已归还战斗，脱战后自动恢复选择|r")
+        else
+            local targetBtn = (f._selectedIndex == 2) and f.btnCancel or f.btnAccept
+            f.focusBorder:ClearAllPoints()
+            f.focusBorder:SetPoint("TOPLEFT", targetBtn, "TOPLEFT", -4, 4)
+            f.focusBorder:SetPoint("BOTTOMRIGHT", targetBtn, "BOTTOMRIGHT", 4, -4)
+            f.focusBorder:Show()
+            f.gamepadHint:SetText(
+                "|cff44ddff[←/→]|r 切换   |cff44ff88[A]|r 确认   |cffffaa44[B]|r " .. (f._cancelHint or "取消")
+            )
+        end
+        f.gamepadHint:Show()
+    else
+        f.btnAccept:SetPoint("BOTTOMRIGHT", f, "BOTTOM", -8, 14)
+        f.btnCancel:SetPoint("BOTTOMLEFT", f, "BOTTOM", 8, 14)
+        f:SetHeight(math.max(142, math.ceil(textHeight) + 98))
+        f.focusBorder:Hide()
+        f.gamepadHint:Hide()
+    end
+end
+
+local function SetConfirmSelection(f, index, silent)
+    if not f then
+        return
+    end
+    local newIndex = (index == 2) and 2 or 1
+    local changed = (f._selectedIndex ~= newIndex)
+    f._selectedIndex = newIndex
+    UpdateConfirmDialogLayout(f)
+    if changed and not silent and PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON then
+        pcall(PlaySound, SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    end
+end
+
+local function InitConfirmGamepadHandler()
+    if confirmBindingHandler then
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+
+    CreateConfirmPadProxy("ForeverGrindConfirmPadLeft", function()
+        if confirmDialog and confirmDialog:IsShown() then
+            SetConfirmSelection(confirmDialog, 1, false)
+        end
+    end)
+
+    CreateConfirmPadProxy("ForeverGrindConfirmPadRight", function()
+        if confirmDialog and confirmDialog:IsShown() then
+            SetConfirmSelection(confirmDialog, 2, false)
+        end
+    end)
+
+    CreateConfirmPadProxy("ForeverGrindConfirmPadConfirm", function()
+        if confirmDialog and confirmDialog:IsShown() then
+            if confirmDialog._selectedIndex == 2 then
+                CloseConfirmDialog(confirmDialog, confirmDialog._onCancel)
+            else
+                CloseConfirmDialog(confirmDialog, confirmDialog._onAccept)
+            end
+        end
+    end)
+
+    CreateConfirmPadProxy("ForeverGrindConfirmPadCancel", function()
+        if confirmDialog and confirmDialog:IsShown() then
+            CloseConfirmDialog(confirmDialog, confirmDialog._onCancel)
+        end
+    end)
+
+    -- Secure handler ensures all GamePad bindings are cleared atomically upon entering combat.
+    confirmBindingHandler = CreateFrame("Frame", "ForeverGrindConfirmBindingHandler", UIParent, "SecureHandlerStateTemplate")
+    confirmBindingHandler:SetAttribute("_onstate-combat", [[
+        if newstate == "on" then
+            self:ClearBindings()
+        end
+    ]])
+    RegisterStateDriver(confirmBindingHandler, "combat", "[combat] on; off")
+end
+
+local function ApplyConfirmGamepadBindings()
+    InitConfirmGamepadHandler()
+    if not confirmBindingHandler then
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        confirmBindingsActive = false
+        return
+    end
+    if not confirmDialog or not confirmDialog:IsShown() or not IsGamePadEnabled() then
+        confirmBindingHandler:Execute([[self:ClearBindings()]])
+        confirmBindingsActive = false
+        return
+    end
+
+    confirmBindingHandler:Execute([[
+        self:ClearBindings()
+        self:SetBindingClick(true, "PADDLEFT", "ForeverGrindConfirmPadLeft", "LeftButton")
+        self:SetBindingClick(true, "PADDRIGHT", "ForeverGrindConfirmPadRight", "LeftButton")
+        self:SetBindingClick(true, "PAD1", "ForeverGrindConfirmPadConfirm", "LeftButton")
+        self:SetBindingClick(true, "PAD2", "ForeverGrindConfirmPadCancel", "LeftButton")
+    ]])
+    confirmBindingsActive = true
+end
+
+function NS.OnConfirmDialogCombatChanged(inCombat)
+    if inCombat then
+        confirmBindingsActive = false
+        if confirmDialog and confirmDialog:IsShown() then
+            UpdateConfirmDialogLayout(confirmDialog)
+        end
+        return
+    end
+
+    if confirmDialog and confirmDialog:IsShown() then
+        ApplyConfirmGamepadBindings()
+        UpdateConfirmDialogLayout(confirmDialog)
+    else
+        ClearConfirmGamepadBindings()
+    end
+end
+
+function NS.OnConfirmDialogGamePadChanged()
+    if confirmDialog and confirmDialog:IsShown() then
+        ApplyConfirmGamepadBindings()
+        UpdateConfirmDialogLayout(confirmDialog)
+    elseif confirmBindingsActive then
+        ClearConfirmGamepadBindings()
     end
 end
 
@@ -86,6 +263,11 @@ local function GetOrCreateConfirmDialog()
     btnAccept:SetScript("OnClick", function()
         CloseConfirmDialog(f, f._onAccept)
     end)
+    btnAccept:SetScript("OnEnter", function()
+        if IsGamePadEnabled() and not (InCombatLockdown and InCombatLockdown()) then
+            SetConfirmSelection(f, 1, true)
+        end
+    end)
     f.btnAccept = btnAccept
 
     local btnCancel = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
@@ -94,7 +276,40 @@ local function GetOrCreateConfirmDialog()
     btnCancel:SetScript("OnClick", function()
         CloseConfirmDialog(f, f._onCancel)
     end)
+    btnCancel:SetScript("OnEnter", function()
+        if IsGamePadEnabled() and not (InCombatLockdown and InCombatLockdown()) then
+            SetConfirmSelection(f, 2, true)
+        end
+    end)
     f.btnCancel = btnCancel
+
+    local focusBorder = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    focusBorder:EnableMouse(false)
+    focusBorder:SetFrameLevel(btnAccept:GetFrameLevel() + 5)
+    focusBorder:SetBackdrop({
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+    })
+    focusBorder:SetBackdropBorderColor(1.0, 0.85, 0.2, 1.0)
+    local focusGlow = focusBorder:CreateTexture(nil, "OVERLAY")
+    focusGlow:SetPoint("TOPLEFT", focusBorder, "TOPLEFT", 3, -3)
+    focusGlow:SetPoint("BOTTOMRIGHT", focusBorder, "BOTTOMRIGHT", -3, 3)
+    focusGlow:SetColorTexture(1.0, 0.85, 0.25, 0.14)
+    focusGlow:SetBlendMode("ADD")
+    focusBorder:Hide()
+    f.focusBorder = focusBorder
+
+    local gamepadHint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    gamepadHint:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 16, 10)
+    gamepadHint:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 10)
+    gamepadHint:SetJustifyH("CENTER")
+    gamepadHint:SetTextColor(0.75, 0.84, 0.92, 1)
+    gamepadHint:Hide()
+    f.gamepadHint = gamepadHint
+
+    f:SetScript("OnHide", function()
+        ClearConfirmGamepadBindings()
+    end)
 
     confirmDialog = f
     return f
@@ -105,13 +320,15 @@ local function ShowConfirmDialog(mode, titleText, bodyText, acceptLabel, cancelL
     f._mode = mode
     f._onAccept = onAccept
     f._onCancel = onCancel
+    f._cancelHint = cancelLabel or "取消"
+    f._selectedIndex = 1
     f.title:SetText("|cff44ddffForeverGrind|r - " .. (titleText or "提示"))
     f.msg:SetText(bodyText or "")
     f.btnAccept:SetText(acceptLabel or "确定")
     f.btnCancel:SetText(cancelLabel or "取消")
-    local textHeight = f.msg:GetStringHeight() or 36
-    f:SetHeight(math.max(142, math.ceil(textHeight) + 98))
+    UpdateConfirmDialogLayout(f)
     f:Show()
+    ApplyConfirmGamepadBindings()
 end
 
 function NS.ShowStaleSessionPrompt(gapSeconds, oldKills, oldXP)
@@ -145,6 +362,26 @@ function NS.HideStaleSessionPrompt()
     if confirmDialog and confirmDialog:IsShown() and confirmDialog._mode == "stale" then
         CloseConfirmDialog(confirmDialog)
     end
+end
+
+function NS.ShowTestResetPrompt()
+    if confirmDialog and confirmDialog:IsShown() and confirmDialog._mode == "stale" then
+        NS.Print("当前已有未处理的旧统计提示，请先完成选择")
+        return
+    end
+    ShowConfirmDialog(
+        "test",
+        "旧统计数据过期提示（测试预览）",
+        "距离上次获取经验已过去 45 分钟。\n此为手柄选择测试弹窗，不会修改你当前的刷怪统计数据。",
+        "清除并重新开始",
+        "保留旧数据",
+        function()
+            NS.Print("测试弹窗：已选择「清除并重新开始」（未清除实际数据）")
+        end,
+        function()
+            NS.Print("测试弹窗：已选择「保留旧数据」")
+        end
+    )
 end
 
 local function RequestResetSession()
@@ -276,6 +513,7 @@ end
 -- Main HUD Creation
 --------------------------------------------------------------------------------
 function NS.CreateHUD()
+    InitConfirmGamepadHandler()
     if hudFrame then
         return hudFrame
     end
