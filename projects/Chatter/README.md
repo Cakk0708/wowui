@@ -1,6 +1,6 @@
 # Chatter（无限服 Forever 完整复活版）
 
-**版本：`v1.0.7`**（基于原版 Chatter `1.7.5` 适配 **《魔兽世界：无限》World of Warcraft: Forever，Interface `16001` / 12.x 内核**）
+**版本：`v1.2.0`**（基于原版 Chatter `1.7.5` 适配 **《魔兽世界：无限》World of Warcraft: Forever，Interface `16001` / 12.x 内核**）
 
 Chatter 是一款经典、高度可定制的模块化聊天增强插件。本复活版完整保留原版全部模块与 `ChatterDB` 配置结构，并修复了从 9.0 到 12.x/Forever 之间的全部 API 破坏性变更与机密值冲突。
 
@@ -20,6 +20,16 @@ Chatter 是一款经典、高度可定制的模块化聊天增强插件。本复
   - 关键词高亮提醒（`Highlight`）、点击“求组/inv”直接邀请（`ClickInvite`）；
   - `/tt <内容>` 快速密语目标（`Telltarget`）、`/gr <内容>` 自动切换团队/小队/副本频道发言（`GroupSay`）；
   - 长消息拆分（`SplitText`）、自动聊天日志（`AutoLogChat`）、延迟显示公会今日信息（`DelayGMOTD`）。
+- **聊天窗口贴合式手柄语音输入栏（`GamepadVoice`，`v1.2.0`）**：
+  - **直接融入左下角 Chatter 聊天窗口**：输入栏直接吸附在当前活动聊天框原输入框位置（与聊天框同宽、继承 Chatter 边框背景与字体、自动根据当前切换的聊天标签页匹配默认频道），并在聊天框右下角（复制按钮旁）提供麦克风小图标入口。
+  - **零污染设计**：所有框体均挂在 `UIParent` 下，不触碰 `ChatFrame1..10` 子树与 `UISpecialFrames`，与原生手柄 `LB/RB` 分页完全兼容。
+  - 配合菜单栏离线语音应用 [`ChatterVoice.app`](../../tools/ChatterVoice/README.md)（无需配置系统听写、无需设系统快捷键），非战斗下**按住右摇杆 `R3` 说话、松手自动上屏**：
+    - **`按住 R3`**：展开聊天框语音输入栏并开始独立离线语音识别，**松开 `R3`** 自动经魔兽热词纠错后粘贴上屏；
+    - **`A (PAD1)`**：确认发送并收起输入栏；
+    - **`Y (PAD4)`**：一键清空（或直接再次按住 `R3` 自动覆盖重说，绝不与上一句拼接）；
+    - **`LB / RB` 或 `X (PAD3)`**：循环切换可用发言频道（`智能队/团` → `密语友方目标` → `回复最近密语` → `小队/团队/副本` → `公会` → `说/大喊` → `综合与世界数字频道`）；
+    - **`十字键 ↑ / ↓`**：在「回复密语」下切换最近多个密语玩家，在其他频道下翻阅最近发送历史；
+    - **`B (PAD2)`**：清空并关闭（按住说话期间按 `B` 直接放弃录音）；**进入战斗或载具时安全状态驱动（`SecureHandlerStateTemplate`）立即原子归还全部手柄按键**。
 
 ---
 
@@ -37,7 +47,10 @@ Chatter 是一款经典、高度可定制的模块化聊天增强插件。本复
 
 - 打开配置窗口：聊天框输入 `/chatter`，或在聊天标签页右键点击 **Chatter Settings**，或前往 `ESC → 选项 → 插件 → Chatter`。
 - 常用斜杠命令：
-  - `/chatter`：打开 Chatter 模块与设置界面
+  - `/chatter`：打开 Chatter 模块与设置界面（可在 `模块 → 手柄语音输入` 中调整呼出键、字号、宽度与频道过滤）
+  - `/cv`（或 `/cvoice`、`/chatter voice`）：打开 / 关闭贴合聊天框的手柄语音输入栏
+  - `/cv status`（或 `/chatter status`）：查看原生控件污染自检及手柄语音输入状态、当前可切频道队列
+  - `/cv key <PADRSTICK|PADLSTICK|PADBACK|NONE>`：快速切换非战斗自动绑定的手柄按住说话键（也可在 `ESC → 按键设置 → Chatter` 中绑定）
   - `/tt <内容>`：密语当前目标
   - `/gr <内容>`：自动发送到当前队伍/团队/副本频道
 
@@ -96,3 +109,9 @@ Forever 保留原生标签选中和焦点提示。即使战斗记录模块尚未
   - `StickyChannels.lua` 与 `ServerStorage.lua` 纳入原生控件保护；`DelayGMOTD.lua` 在 Forever 加载阶段不再无条件 `RawHook` `ChatFrame1.AddMessage`。
   - 原生手柄模式下默认暂停依赖 `RawHook(ChatFrame, "AddMessage", true)` 的消息改写模块（`ChannelNames` / `Timestamps` / `AltNames`），确保 `ChatFrame1` 及自定义分页与战斗记录一样保持零污染；可通过 `/chatter format on|off|auto` 单独切换（修改后 `/reload` 生效）。
 - **扩展 `/chatter status` 诊断输出**：可一并检查 `GamePad` / `InputDeviceInterfaceStyle`、全局聊天函数、`ChatTypeInfo.SAY.sticky`、`ItemRefTooltip` 及各分页 `AddMessage` / `EditBox` / `Tab` 的安全状态。
+
+### v1.2.0 升级为「按住 R3 说话松手上屏」离线语音方案并融入 Chatter 聊天窗口
+
+- **贴合融入 Chatter 聊天框**：语音输入栏直接吸附在当前活动聊天窗口底部/顶部原生输入框位置（同宽、继承 Chatter 边框背景与字体、自动跟随当前聊天标签页默认频道），并在聊天框右下角（复制按钮左侧）新增麦克风快捷按钮与标签页右键菜单入口。
+- **彻底根治跨次串词残留**：支持 `AnyDown / AnyUp` 按住 `R3` 说话联动；每次打开、按 `B` 关闭及再次按住 `R3` 重说时均强制隔离清空旧文本并带异步粘贴拦截保护，彻底杜绝上一句取消内容带入下一句。
+- **配套零配置菜单栏离线语音应用 `ChatterVoice.app`**：详见 [`tools/ChatterVoice/README.md`](../../tools/ChatterVoice/README.md)，双击即驻留右上角菜单栏并支持一键开机自启，无需配置 macOS 系统听写与系统快捷键，内置魔兽世界专属热词与谐音纠错表（`hotwords.json`）。
