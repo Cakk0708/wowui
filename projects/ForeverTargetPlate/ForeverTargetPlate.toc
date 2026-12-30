@@ -1,9 +1,0 @@
-## Interface: 16001
-## Title: ForeverTargetPlate
-## Notes: 手柄选中怪物时，在姓名板上方显示关联的未完成任务进度。
-## Version: v1.3.0
-## OptionalDeps: Questie
-## SavedVariables: ForeverTargetPlateDB
-
-Overlay.lua
-Core.lua
