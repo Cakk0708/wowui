@@ -383,5 +383,7 @@ L["Only cycle available channels"] = true
 L["Skip Party/Raid/Guild when not currently in a group or guild, and automatically add Reply Whisper or Friendly Target Whisper."] = true
 L["Include joined numbered channels"] = true
 L["Include joined public/world channels (such as [1. General] or World channel) at the end of the channel cycle."] = true
+L["HH:MM:SS (12-hour)"] = true
+L["Automatically opens whispers in a new chat tab (sets Blizzard whisperMode CVar)."] = true
 
 

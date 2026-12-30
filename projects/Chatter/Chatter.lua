@@ -118,6 +118,8 @@ local options = {
 
 local defaults = {
 	profile = {
+		showMinimapButton = true,
+		minimapAngle = 200,
 		modules = {
 			["Disable Fading"] = false,
 			["Chat Autolog"] = false,
@@ -277,7 +279,6 @@ function Chatter:OnInitialize()
 	if _G.FCF_OpenTemporaryWindow then
 		self:SecureHook("FCF_OpenTemporaryWindow")
 	end
-	pcall(ACD3.AddToBlizOptions, ACD3, "Chatter", "Chatter")
 end
 
 do
@@ -398,34 +399,56 @@ function Chatter:PrintDockStatus()
 end
 
 function Chatter:OpenConfig(input)
-    if input == "status" then
+    local cmd = type(input) == "string" and input:match("^%s*(.-)%s*$") or ""
+    if cmd == "status" then
         self:PrintDockStatus()
         local gv = self:GetModule("Gamepad Voice Input", true)
         if gv and gv.PrintVoiceStatus then gv:PrintVoiceStatus() end
         return
     end
-    local voiceArg = type(input) == "string" and input:match("^voice%s*(.-)$")
+    if cmd == "minimap" then
+        self.db.profile.showMinimapButton = (self.db.profile.showMinimapButton == false)
+        if self.UpdateMinimapButtonVisibility then
+            self:UpdateMinimapButtonVisibility()
+        end
+        if self.RefreshConfigWindow then
+            self:RefreshConfigWindow()
+        end
+        self:Print("小地图按钮已", self.db.profile.showMinimapButton and "显示" or "隐藏")
+        return
+    end
+    if cmd == "help" then
+        self:Print("命令: /chatter (打开独立配置窗口) | /chatter minimap (显示/隐藏小地图按钮) | /chatter status (污染自检) | /chatter native <auto|on|off> | /chatter format <auto|on|off> | /cv (手柄语音输入)")
+        return
+    end
+    local voiceArg = cmd:match("^voice%s*(.-)$")
     if voiceArg ~= nil then
         local gv = self:GetModule("Gamepad Voice Input", true)
         if gv and gv.HandleSlashCommand then
             return gv:HandleSlashCommand(voiceArg)
         end
     end
-    local mode = type(input) == "string" and input:match("^native%s+(%a+)$")
+    local mode = cmd:match("^native%s+(%a+)$")
     if mode == "on" or mode == "off" or mode == "auto" then
         self.db.profile.nativeGamepadChat = mode
+        if self.RefreshConfigWindow then self:RefreshConfigWindow() end
         self:Print("原生聊天控件", mode, "，请 /reload 生效。")
         return
     end
-    local fmtMode = type(input) == "string" and input:match("^format%s+(%a+)$")
+    local fmtMode = cmd:match("^format%s+(%a+)$")
     if fmtMode == "on" or fmtMode == "off" or fmtMode == "auto" then
         self.db.profile.nativeMessageHooks = fmtMode
+        if self.RefreshConfigWindow then self:RefreshConfigWindow() end
         self:Print("消息改写钩子", fmtMode, "，请 /reload 生效。")
         return
     end
-    options.args.defaultArgs.guiHidden = true
-    AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
-    AceConfigDialog:Open("Chatter")
+    if self.ToggleConfigWindow then
+        self:ToggleConfigWindow()
+    else
+        options.args.defaultArgs.guiHidden = true
+        AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
+        AceConfigDialog:Open("Chatter")
+    end
 end
 
 do
@@ -469,6 +492,13 @@ function Chatter:OnEnable()
 
 	if not options.args.Profiles then
         options.args.Profiles = LibStub("AceDBOptions-3.0"):GetOptionsTable(self.db)
+	end
+
+	if self.RegisterBlizzardOptionsShortcut then
+		self:RegisterBlizzardOptionsShortcut()
+	end
+	if self.InitMinimapButton then
+		self:InitMinimapButton()
 	end
 end
 

@@ -884,10 +884,8 @@ function mod:EnsureCornerButton(cf)
 	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	btn:SetScript("OnClick", function(_, mouseBtn)
 		if mouseBtn == "RightButton" then
-			if AceConfigDialog then
-				AceConfigDialog:SetDefaultSize("Chatter", 500, 550)
-				AceConfigDialog:Open("Chatter")
-				pcall(AceConfigDialog.SelectGroup, AceConfigDialog, "Chatter", "modules", "Gamepad_Voice_Input")
+			if Chatter.ToggleConfigWindow then
+				Chatter:ToggleConfigWindow("Gamepad Voice Input")
 			else
 				Chatter:OpenConfig()
 			end

@@ -64,7 +64,21 @@ local function excludeChannels(...)
 end
 local functions = {}
 
+local function compileChannelFunc(v)
+	if type(v) ~= "string" or not v:match("^function%(") or not loadstring then
+		return nil
+	end
+	local loader = loadstring("return " .. v)
+	if not loader then return nil end
+	local ok, fn = pcall(loader)
+	if ok and type(fn) == "function" then
+		return fn
+	end
+	return nil
+end
+
 local function addChannel(name)
+	if not name or type(name) ~= "string" then return end
 	options[name:gsub(" ", "_")] = {
 		type = "input",
 		name = name,
@@ -76,11 +90,7 @@ local function addChannel(name)
 		end,
 		set = function(info, v)
 			mod.db.profile.channels[name] = #v > 0 and v or nil
-			if v:match("^function%(") then
-				functions[name] = loadstring("return " .. v)()
-			else
-				functions[name] = nil
-			end
+			functions[name] = compileChannelFunc(v)
 		end
 	}
 end
@@ -98,16 +108,14 @@ function mod:OnInitialize()
 	self:AddCustomChannels(GetChannelList())
 
 	for k, v in pairs(self.db.profile.channels) do
-		if v:match("^function%(") then
-			functions[k] = loadstring("return " .. v)()
-		end
+		functions[k] = compileChannelFunc(v)
 	end
 end
 
 function mod:AddCustomChannels(...)
 	for i = 1, select("#", ...), 3 do
 		local id, name = select(i, ...)
-		if not serverChannels[name] and not options[name:gsub(" ", "_")] then
+		if name and type(name) == "string" and not serverChannels[name] and not options[name:gsub(" ", "_")] then
 			options[name:gsub(" ", "_")] = {
 				type = "input",
 				name = name,
@@ -119,9 +127,7 @@ function mod:AddCustomChannels(...)
 				end,
 				set = function(info, v)
 					self.db.profile.channels[name:lower()] = #v > 0 and v or nil
-					if v:match("^function%(") then
-						functions[name:lower()] = loadstring("return " .. v)()
-					end
+					functions[name:lower()] = compileChannelFunc(v)
 				end
 			}
 		end
@@ -168,12 +174,12 @@ function mod:AddMessage(frame, text, ...)
 		text = gsub(text, "^(%[(" .. L["Raid Warning"] .. ")%]) ", replaceChannelRW)
 	end
 	if mod.db.profile.channels then
-		text = gsub(text, L["To (|Hplayer.-|h):"], (mod.db.profile.channels["Whisper To"] or "[W:From]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-		text = gsub(text, L["(|Hplayer.-|h) whispers:"], (mod.db.profile.channels["Whisper From"] or "[W:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-		text = gsub(text, L["To (|HBNplayer.-|h):"], (mod.db.profile.channels["BN Whisper To"] or "[BN:From]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-		text = gsub(text, L["To <Away>(|HBNplayer.-|h):"], (mod.db.profile.channels["away BN Whisper To"] or "[BN:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-		text = gsub(text, L["To <Busy>(|HBNplayer.-|h):"], (mod.db.profile.channels["busy BN Whisper To"] or "<Away>[BN:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
-		text = gsub(text, L["(|HBNplayer.-|h): whispers:"], (mod.db.profile.channels["BN Whisper From"] or "<Busy>[BN:To") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["To (|Hplayer.-|h):"], (mod.db.profile.channels["Whisper To"] or "[W:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["(|Hplayer.-|h) whispers:"], (mod.db.profile.channels["Whisper From"] or "[W:From]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["To (|HBNplayer.-|h):"], (mod.db.profile.channels["BN Whisper To"] or "[BN:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["To <Away>(|HBNplayer.-|h):"], (mod.db.profile.channels["away BN Whisper To"] or "<Away>[BN:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["To <Busy>(|HBNplayer.-|h):"], (mod.db.profile.channels["busy BN Whisper To"] or "<Busy>[BN:To]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
+		text = gsub(text, L["(|HBNplayer.-|h): whispers:"], (mod.db.profile.channels["BN Whisper From"] or "[BN:From]") .. (mod.db.profile.addSpace and " %1:" or "%1:"))
 	end
 	return self.hooks[frame].AddMessage(frame, text, ...)
 end

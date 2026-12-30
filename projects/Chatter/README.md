@@ -1,6 +1,6 @@
 # Chatter（无限服 Forever 完整复活版）
 
-**版本：`v1.2.0`**（基于原版 Chatter `1.7.5` 适配 **《魔兽世界：无限》World of Warcraft: Forever，Interface `16001` / 12.x 内核**）
+**版本：`v1.3.0`**（基于原版 Chatter `1.7.5` 适配 **《魔兽世界：无限》World of Warcraft: Forever，Interface `16001` / 12.x 内核**）
 
 Chatter 是一款经典、高度可定制的模块化聊天增强插件。本复活版完整保留原版全部模块与 `ChatterDB` 配置结构，并修复了从 9.0 到 12.x/Forever 之间的全部 API 破坏性变更与机密值冲突。
 
@@ -45,9 +45,13 @@ Chatter 是一款经典、高度可定制的模块化聊天增强插件。本复
 
 ## 使用方法
 
-- 打开配置窗口：聊天框输入 `/chatter`，或在聊天标签页右键点击 **Chatter Settings**，或前往 `ESC → 选项 → 插件 → Chatter`。
+- 打开配置窗口：
+  - 点击**小地图边缘的 Chatter 圆形快捷按钮**（左键打开/关闭独立配置窗口，右键切换手柄语音输入栏，Shift+右键输出自检状态，左键沿小地图边缘拖动位置）；
+  - 或在聊天框输入 `/chatter`，或在聊天标签页右键点击 **Chatter Settings**，或在 `ESC → 选项 → 插件 → Chatter` 中点击「打开 Chatter 独立配置窗口」。
 - 常用斜杠命令：
-  - `/chatter`：打开 Chatter 模块与设置界面（可在 `模块 → 手柄语音输入` 中调整呼出键、字号、宽度与频道过滤）
+  - `/chatter`：打开 Chatter 独立宽屏配置窗口（支持左侧分类导航、模块实时启停、核心兼容模式、Profile 管理）
+  - `/chatter minimap`：显示 / 隐藏小地图快捷按钮（与配置窗口内开关实时同步）
+  - `/chatter help`：查看全部斜杠命令帮助
   - `/cv`（或 `/cvoice`、`/chatter voice`）：打开 / 关闭贴合聊天框的手柄语音输入栏
   - `/cv status`（或 `/chatter status`）：查看原生控件污染自检及手柄语音输入状态、当前可切频道队列
   - `/cv key <PADRSTICK|PADLSTICK|PADBACK|NONE>`：快速切换非战斗自动绑定的手柄按住说话键（也可在 `ESC → 按键设置 → Chatter` 中绑定）
@@ -109,6 +113,26 @@ Forever 保留原生标签选中和焦点提示。即使战斗记录模块尚未
   - `StickyChannels.lua` 与 `ServerStorage.lua` 纳入原生控件保护；`DelayGMOTD.lua` 在 Forever 加载阶段不再无条件 `RawHook` `ChatFrame1.AddMessage`。
   - 原生手柄模式下默认暂停依赖 `RawHook(ChatFrame, "AddMessage", true)` 的消息改写模块（`ChannelNames` / `Timestamps` / `AltNames`），确保 `ChatFrame1` 及自定义分页与战斗记录一样保持零污染；可通过 `/chatter format on|off|auto` 单独切换（修改后 `/reload` 生效）。
 - **扩展 `/chatter status` 诊断输出**：可一并检查 `GamePad` / `InputDeviceInterfaceStyle`、全局聊天函数、`ChatTypeInfo.SAY.sticky`、`ItemRefTooltip` 及各分页 `AddMessage` / `EditBox` / `Tab` 的安全状态。
+
+### v1.3.0 独立宽屏配置中心、小地图快捷按钮与全模块配置可用性修复
+
+- **新增零依赖小地图快捷按钮（`Minimap.lua`）**：
+  - 在小地图边缘新增可自由拖动的圆形按钮 `ChatterMinimapButton`，自动记忆角度与显示状态（`showMinimapButton` / `minimapAngle`）。
+  - 左键打开/关闭独立配置窗口，右键切换手柄语音输入栏（未启用语音时复制当前聊天框），Shift+右键输出污染与模式自检；支持 `/chatter minimap` 快捷显隐。
+- **重构独立宽屏配置窗口（`Options.lua`）并解耦游戏原生设置**：
+  - 移除将 AceConfig 树直接塞入暴雪游戏设置的 `AddToBlizOptions`，改为 `ESC → 选项 → 插件 → Chatter` 轻量快捷页（点击按钮自动关闭游戏设置并弹出独立窗口）。
+  - 全新 `760×600` 独立配置中心 `ChatterConfigFrame`（原生 `ESC` 关闭、零 `AceGUI` / 零 `UIDropDownMenuTemplate` 依赖），左侧按「语音与快捷交互 / 外观与窗口布局 / 频道与消息增强 / 命令与聊天记录」分类展示全部模块及状态指示灯，受 Forever 保护模式暂停的模块明确标示原因并提供一键跳转「核心设置与总览」调整 `nativeGamepadChat` / `nativeMessageHooks` 与 Profile。
+- **全量 30+ 模块配置逐一审查与修复**：
+  - `ChannelColors`：修复 `%w` 仅匹配 ASCII 导致中文频道名无法匹配记忆颜色的问题，补充空频道名守卫。
+  - `ChannelNames`：修复密语/战网密语回退标签互换与缺右括号的问题，为自定义函数编译增加 `pcall` 防报错保护。
+  - `ChatFont`：修复未选自定义字体时误用 `LibSharedMedia` 默认英文字体及禁用时回退 `"Arial Narrow"` 导致中文方块的问题，补充字号默认值。
+  - `ChatFrameBorders`：补全 `tileSize = 16` 默认值，修复首次打开平铺尺寸滑块为空的问题。
+  - `Highlight`：修复中文无空格句子无法匹配关键词的问题（非 ASCII 词启用纯子串匹配）、修复子分组查重键错误与空音效路径播放报错。
+  - `PlayerNames`：修复 `ColorName` 在 `NAME` 模式下无限递归崩溃的问题，修复「保存小队数据」配置键 `saveGroup`/`saveParty` 不一致的问题。
+  - `Timestamps`：修复 `"%I:%M:S"` 拼写错误及清空自定义格式后 `SELECTED_FORMAT` 变 `nil` 的问题。
+  - `AltNames`：修复 `DeleteAlt` 读取已清空键、公会备注分隔符未转义导致含 `[` / `(` 时正则崩溃以及动态职级选项空表访问问题。
+  - `ChatScroll`：修复 `FloatingChatFrame_OnMouseScroll` 后置钩子叠加滚动导致设置 1 行实际滚 2 行的问题。
+  - `ChatFading` / `Justify` / `AutoPopup` / `Telltarget` / `CopyChat` / `EditBox`：补齐 12.x 布尔参数、空引用守卫、跨服 `/tt` 密语目标格式化及模块说明。
 
 ### v1.2.0 升级为「按住 R3 说话松手上屏」离线语音方案并融入 Chatter 聊天窗口
 

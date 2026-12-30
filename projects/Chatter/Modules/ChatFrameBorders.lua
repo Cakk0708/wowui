@@ -26,6 +26,7 @@ local frame_defaults = {
 	background = "Blizzard Tooltip",
 	border = "Blizzard Tooltip",
 	inset = 3,
+	tileSize = 16,
 	edgeSize = 12,
 	backgroundColor = { r = 0, g = 0, b = 0, a = 1 },
 	borderColor = { r = 1, g = 1, b = 1, a = 1 },
@@ -212,7 +213,7 @@ function mod:OnInitialize()
 					max = 64,
 					step = 1,
 					bigStep = 1,
-					get = function() return mod.db.profile.frames[idKey].tileSize end,
+					get = function() return mod.db.profile.frames[idKey].tileSize or 16 end,
 					set = function(info, v)
 						mod.db.profile.frames[idKey].tileSize = v
 						local cf = _G["ChatFrame" .. i]

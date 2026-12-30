@@ -38,7 +38,7 @@ local options = {
 		max = 30,
 		step = 1,
 		bigStep = 1,
-		get = function() return mod.db.profile.fontsize end,
+		get = function() return mod.db.profile.fontsize or 14 end,
 		set = function(info, v)
 			mod.db.profile.fontsize = v
 			mod:SetFont(nil, nil, v)
@@ -77,7 +77,7 @@ function mod:OnInitialize()
 					max = 30,
 					step = 1,
 					bigStep = 1,
-					get = function() return mod.db.profile.frames["FRAME_" .. i].fontsize or mod.db.profile.fontsize end,
+					get = function() return mod.db.profile.frames["FRAME_" .. i].fontsize or mod.db.profile.fontsize or 14 end,
 					set = function(info, v)
 						mod.db.profile.frames["FRAME_" .. i].fontsize = v
 						mod:SetFont(cf, nil, v)
@@ -137,7 +137,13 @@ end
 
 function mod:OnDisable()
 	Media.UnregisterCallback(mod, "LibSharedMedia_Registered")
-	self:SetFont(nil, "Arial Narrow", 12, "")
+	local defaultFont = (ChatFontNormal and ChatFontNormal:GetFont()) or "Fonts\\ARKai_T.ttf"
+	for i = 1, NUM_CHAT_WINDOWS do
+		local cf = _G["ChatFrame" .. i]
+		if cf and cf.SetFont then
+			cf:SetFont(defaultFont, 14, "")
+		end
+	end
 end
 
 function mod:SetFont(cf, font, size, outline)
@@ -173,11 +179,12 @@ function mod:SetFrameFont(cf, font, size, outline)
 		profFont = nil
 	end
 	local fontstring, s, m = cf:GetFont()
-	font = Media:Fetch("font", font or profFont or self.db.profile.font or fontstring)
+	local chosenFont = font or profFont or self.db.profile.font
+	local fontPath = (chosenFont and Media:Fetch("font", chosenFont)) or fontstring
 	size = size or prof.fontsize or self.db.profile.fontsize or s
 	outline = outline or prof.outline or self.db.profile.outline or m
-	if font and size then
-		cf:SetFont(font, size, outline)
+	if fontPath and size then
+		cf:SetFont(fontPath, size, outline)
 	end
 end
 

@@ -12,7 +12,7 @@ local SELECTED_FORMAT
 local COLOR
 local FORMATS = {
 	["%I:%M:%S %p"] = L["HH:MM:SS AM (12-hour)"],
-	["%I:%M:S"] = L["HH:MM (12-hour)"],
+	["%I:%M:%S"] = L["HH:MM:SS (12-hour)"] or "HH:MM:SS (12h)",
 	["%X"] = L["HH:MM:SS (24-hour)"],
 	["%I:%M"] = L["HH:MM (12-hour)"],
 	["%H:%M"] = L["HH:MM (24-hour)"],
@@ -62,9 +62,9 @@ local options = {
 		desc = L["Enter a custom time format. See http://www.lua.org/pil/22.1.html for a list of valid formatting symbols."],
 		get = function() return mod.db.profile.customFormat end,
 		set = function(info, v)
-			if #v == 0 then v = nil end
+			if not v or #v == 0 then v = nil end
 			mod.db.profile.customFormat = v
-			SELECTED_FORMAT = v
+			SELECTED_FORMAT = v or ("[" .. (mod.db.profile.format or "%X") .. "]")
 		end,
 		order = 101
 	},

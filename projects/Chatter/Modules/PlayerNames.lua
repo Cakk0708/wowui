@@ -266,7 +266,7 @@ function mod:GROUP_ROSTER_UPDATE(evt) -- WoW5 only
 			local n, _, _, l, _, c = GetRaidRosterInfo(i)
 			if n and c and l then
 				channels.RAID[n] = true
-				self:AddPlayer(n, c, l, self.db.profile.saveParty)
+				self:AddPlayer(n, c, l, self.db.profile.saveGroup or self.db.profile.saveParty)
 			end
 		end
 	elseif IsInGroup() then
@@ -279,7 +279,7 @@ function mod:GROUP_ROSTER_UPDATE(evt) -- WoW5 only
 				local _, c = UnitClass(u)
 				local l = UnitLevel(u)
 				channels.PARTY[n] = true
-				self:AddPlayer(n, c, l, self.db.profile.saveParty)
+				self:AddPlayer(n, c, l, self.db.profile.saveGroup or self.db.profile.saveParty)
 			end
 		end
 	end
@@ -450,6 +450,23 @@ local function changeName(msgHeader, name, extra, msgCnt, displayName, msgBody)
 	return format("|Hplayer:%s%s%s|h%s%s%s|h%s", name, extra, msgCnt, leftBracket, displayName, rightBracket, msgBody)
 end
 
+local function getNameHashColor(name)
+	local hash = 0
+	for i = 1, #name do
+		hash = (hash * 31 + name:byte(i)) % 360
+	end
+	local h = hash / 60
+	local x = 1 - math.abs((h % 2) - 1)
+	local r, g, b = 0.7, 0.7, 0.7
+	if h < 1 then r, g, b = 1, x, 0
+	elseif h < 2 then r, g, b = x, 1, 0
+	elseif h < 3 then r, g, b = 0, 1, x
+	elseif h < 4 then r, g, b = 0, x, 1
+	elseif h < 5 then r, g, b = x, 0, 1
+	else r, g, b = 1, 0, x end
+	return { r = 0.35 + r * 0.65, g = 0.35 + g * 0.65, b = 0.35 + b * 0.65 }
+end
+
 function mod:ColorName(name)
 	local class
 	local tab = mod.db.realm.names[name] or local_names[name]
@@ -459,7 +476,7 @@ function mod:ColorName(name)
 	if cache[name] then
 		name = cache[name]
 	else
-		local coloring = mod.db.profile.nameColoring
+		local coloring = mod.db.profile.nameColoring or "CLASS"
 
 		-- not yet colored by blizzy
 		if coloring ~= "NONE" then
@@ -467,7 +484,7 @@ function mod:ColorName(name)
 			if coloring == "CLASS" then
 				c = CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class] or RAID_CLASS_COLORS[class] or default_nick_color
 			elseif coloring == "NAME" then
-				c = mod:ColorName(name)
+				c = getNameHashColor(name)
 			end
 
 			name = format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, name)

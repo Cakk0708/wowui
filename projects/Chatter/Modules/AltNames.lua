@@ -340,8 +340,11 @@ function mod:AddAlt(alt, main)
 		if GUILDNOTES[alt] then
 			-- let the user store an empty note, meaning "dont show me this main"
 		else
+			local prev = NAMES[alt]
 			NAMES[alt] = nil
-			LA:DeleteAlt(NAMES[alt],alt,nil)
+			if prev then
+				LA:DeleteAlt(prev, alt, nil)
+			end
 			main = nil
 		end
 	end
@@ -387,9 +390,10 @@ function mod:EnableGuildNotes(enable)
 				local _, rank, index = GetGuildRosterInfo(i)
 				ranks[index] = rank
 			end
+			local opts = self:GetOptions()
 			for k,v in pairs(ranks) do
 				self.db.profile.guildranks[k] = self.db.profile.guildranks[k] or false
-				options["rank"..k] = {
+				opts["rank"..k] = {
 					type = "toggle",
 					name = v,
 					desc = L["Use notes as main character names for this rank."],
@@ -456,13 +460,15 @@ function mod:ScanGuildNotes()
 		end
 	end
 
+	local preEsc = escape(self.db.profile.guildprefix or "")
+	local sufEsc = escape(self.db.profile.guildsuffix or "")
 	-- #2: scan all words in all guild notes, see if a name is mentioned
 	for i=1, GetNumGuildMembers(true) do
 		local name, rank, rankIndex, level, class, zone, note, officernote, online, status = GetGuildRosterInfo(i)
 		if self.db.profile.guildranks[rankIndex] and note and not Chatter.IsSecretValue(note) and name and not Chatter.IsSecretValue(name) then
-			for word in gmatch(strlower(note), self.db.profile.guildprefix.."[%a\128-\255]+"..self.db.profile.guildsuffix) do
-				word = gsub(word, "^"..(escape(self.db.profile.guildprefix)), "")
-				word = gsub(word, (escape(self.db.profile.guildsuffix)).."$", "")
+			for word in gmatch(strlower(note), preEsc.."[%a\128-\255]+"..sufEsc) do
+				word = gsub(word, "^"..preEsc, "")
+				word = gsub(word, sufEsc.."$", "")
 				if names[word] then
 					GUILDNOTES[name] = names[word]
 					LA:SetAlt(name, names[word], LA.GUILD_PREFIX..gName)

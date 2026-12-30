@@ -205,11 +205,13 @@ local options = {
 		get = function() return mod.db.profile.font end,
 		set = function(i, v)
 			mod.db.profile.font = v
-			for i = 1, NUM_CHAT_WINDOWS do
-				local ff = _G["ChatFrame"..i.."EditBox"]
+			local fontPath = Media:Fetch("font", v)
+			if not fontPath then return end
+			for idx = 1, NUM_CHAT_WINDOWS do
+				local ff = _G["ChatFrame"..idx.."EditBox"]
 				if ff then
 					local _, s, m = ff:GetFont()
-					ff:SetFont(Media:Fetch("font", v), s, m)
+					ff:SetFont(fontPath, s, m)
 				end
 			end
 		end

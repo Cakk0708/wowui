@@ -3,6 +3,7 @@ local Chatter = LibStub("AceAddon-3.0"):GetAddon(addon)
 local mod = Chatter:NewModule("Automatic Whisper Windows", "AceHook-3.0", "AceEvent-3.0")
 local L = LibStub("AceLocale-3.0"):GetLocale(addon)
 mod.modName = L["Automatic Whisper Windows"]
+mod.toggleLabel = L["Automatic Whisper Windows"]
 
 -- built in now, just toggle the Blizzard cvars
 function mod:OnEnable()
@@ -11,4 +12,8 @@ end
 
 function mod:OnDisable()
 	SetCVar("whisperMode", "inline")
+end
+
+function mod:Info()
+	return L["Automatically opens whispers in a new chat tab (sets Blizzard whisperMode CVar)."]
 end

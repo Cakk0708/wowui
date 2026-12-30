@@ -5,7 +5,7 @@
 ## Notes-zhCN: 一个轻量级的聊天增强插件（无限服复活版）
 ## Author: Antiarc
 ## X-Category: Chat/Communication
-## Version: v1.2.0
+## Version: v1.3.0
 ## SavedVariables: ChatterDB
 
 ## OptionalDeps: Ace3, LibSharedMedia-3.0, LibSink-2.0, LibAlts-1.0, LibDialog-1.0
@@ -43,4 +43,6 @@ Localization\koKR.lua
 
 Chatter.lua
 modules.xml
+Options.lua
+Minimap.lua
 

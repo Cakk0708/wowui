@@ -300,5 +300,7 @@ L["Only cycle available channels"] = "仅循环当前可用频道"
 L["Skip Party/Raid/Guild when not currently in a group or guild, and automatically add Reply Whisper or Friendly Target Whisper."] = "未组队或无公会时自动跳过小队/团队/公会，并在有最近密语或选中友方玩家时自动加入快捷密语频道。"
 L["Include joined numbered channels"] = "包含已加入的数字公共频道"
 L["Include joined public/world channels (such as [1. General] or World channel) at the end of the channel cycle."] = "将已加入的综合/大脚世界等数字频道加入频道切换队列末尾。"
+L["HH:MM:SS (12-hour)"] = "时:分:秒 (12小时制)"
+L["Automatically opens whispers in a new chat tab (sets Blizzard whisperMode CVar)."] = "收到密语时自动在独立的新聊天标签页中打开（切换暴雪 whisperMode 设置）。"
 
 

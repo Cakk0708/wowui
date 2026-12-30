@@ -9,7 +9,7 @@ mod.toggleLabel = L["Copy Chat"]
 local lines = {}
 local table_concat = _G.table.concat
 local CreateFrame = _G.CreateFrame
-local GetSpellTexture = C_Spell.GetSpellTexture
+local GetSpellTexture = (C_Spell and C_Spell.GetSpellTexture) or _G.GetSpellTexture
 local select = _G.select
 local tinsert = _G.tinsert
 local tostring = _G.tostring
@@ -28,7 +28,7 @@ local InsetBackdrop  = {
 	insets = { left = 3, right = 3, top = 5, bottom = 3 }
 }
 
-local tex = GetSpellTexture(586)
+local tex = (GetSpellTexture and GetSpellTexture(586)) or [[Interface\Icons\INV_Letter_15]]
 local buttons = {}
 local buttonOwner = {}
 local frameToButton = {}

@@ -37,13 +37,14 @@ function mod:OnEnable()
 		mouseScrollHooked = true
 		hooksecurefunc("FloatingChatFrame_OnMouseScroll", function(frame, delta)
 			if not mod:IsEnabled() or not frame then return end
+			local extraLines = math.max(0, (mod.db.profile.scrollLines or 1) - 1)
 			if delta > 0 then
 				if IsShiftKeyDown() then
 					frame:ScrollToTop()
 				elseif IsControlKeyDown() then
 					frame:PageUp()
 				else
-					for i = 1, mod.db.profile.scrollLines do
+					for i = 1, extraLines do
 						frame:ScrollUp()
 					end
 				end
@@ -53,7 +54,7 @@ function mod:OnEnable()
 				elseif IsControlKeyDown() then
 					frame:PageDown()
 				else
-					for i = 1, mod.db.profile.scrollLines do
+					for i = 1, extraLines do
 						frame:ScrollDown()
 					end
 				end

@@ -6,18 +6,22 @@ mod.modName = L["Disable Fading"]
 mod.toggleLabel = L["Disable Fading"]
 
 function mod:Decorate(cf)
-	cf:SetFading(nil)
+	if cf and cf.SetFading then
+		cf:SetFading(false)
+	end
 end
 
 function mod:OnEnable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetFading(nil)
+		if cf and cf.SetFading then
+			cf:SetFading(false)
+		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name]
-		if cf then
-			cf:SetFading(nil)
+		if cf and cf.SetFading then
+			cf:SetFading(false)
 		end
 	end
 end
@@ -25,11 +29,13 @@ end
 function mod:OnDisable()
 	for i = 1, NUM_CHAT_WINDOWS do
 		local cf = _G["ChatFrame" .. i]
-		cf:SetFading(true)
+		if cf and cf.SetFading then
+			cf:SetFading(true)
+		end
 	end
 	for index,name in ipairs(self.TempChatFrames) do
 		local cf = _G[name]
-		if cf then
+		if cf and cf.SetFading then
 			cf:SetFading(true)
 		end
 	end

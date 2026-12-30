@@ -142,37 +142,43 @@ function mod:AddCustomChannels(...)
 	-- excludeChannels(EnumerateServerChannels())
 	for i = 1, select("#", ...), 3 do
 		local id, name = select(i, ...)
-		if not options[name:gsub(" ", "_")] then
-			options.config.args[name:gsub(" ", "_")] = {
-				type = "group",
-				name = name,
-				args = {
-					sound = {
-						type = "select",
-						name = L["Use sound"],
-						values = Media:HashTable("sound") or {},
-						dialogControl = "LSM30_Sound",
-						desc = L["Play a sound when a message is received in this channel"],
-						order = type(id) == "number" and 103 or 102,
-						get = function() return self.db.profile.customChannels[id] or "None" end,
-						set = function(info, v)
-							self.db.profile.customChannels[id] = v
-							PlaySoundFile(Media:Fetch("sound", v))
-						end
-					},
-					highlight = {
-						type = "toggle",
-						name = L["Enable"].." "..L["Highlights"],
-						desc = L["Alerts you when someone says a keyword or speaks in a specified channel."],
-						get = function()
-							return self.db.profile.highlights[""..id]
-						end,
-						set = function(info, v)
-							self.db.profile.highlights[""..id] = v
-						end
+		if id and name and type(name) == "string" and name ~= "" then
+			local optKey = name:gsub(" ", "_")
+			if not options.config.args[optKey] then
+				options.config.args[optKey] = {
+					type = "group",
+					name = name,
+					args = {
+						sound = {
+							type = "select",
+							name = L["Use sound"],
+							values = Media:HashTable("sound") or {},
+							dialogControl = "LSM30_Sound",
+							desc = L["Play a sound when a message is received in this channel"],
+							order = type(id) == "number" and 103 or 102,
+							get = function() return self.db.profile.customChannels[id] or "None" end,
+							set = function(info, v)
+								self.db.profile.customChannels[id] = v
+								local sf = Media:Fetch("sound", v)
+								if sf and sf ~= "" then
+									PlaySoundFile(sf)
+								end
+							end
+						},
+						highlight = {
+							type = "toggle",
+							name = L["Enable"].." "..L["Highlights"],
+							desc = L["Alerts you when someone says a keyword or speaks in a specified channel."],
+							get = function()
+								return self.db.profile.highlights[""..id]
+							end,
+							set = function(info, v)
+								self.db.profile.highlights[""..id] = v
+							end
+						}
 					}
 				}
-			}
+			end
 		end
 	end
 end
@@ -197,9 +203,14 @@ function mod:ParseChat(evt, msg, sender, ...)
 	msg = msg:lower()
 	for k, v in pairs(words) do
 		local found = false
-		for item in msg:gmatch("[^%s]+") do
-			if item == k then
-				found = true
+		if k:find("[\128-\255]") then
+			found = msg:find(k, 1, true) ~= nil
+		else
+			for item in msg:gmatch("[^%s]+") do
+				if item == k then
+					found = true
+					break
+				end
 			end
 		end
 		if found then
@@ -229,7 +240,10 @@ function mod:Highlight(msg, who, what, where, event)
 	end
 	if self.db.profile.sound then
 		if self.db.profile.customChannels[where] ~= nil then
-			PlaySoundFile(Media:Fetch("sound", self.db.profile.customChannels[where]))
+			local sf = Media:Fetch("sound", self.db.profile.customChannels[where])
+			if sf and sf ~= "" then
+				PlaySoundFile(sf)
+			end
 		end
 	end
 	if self.db.profile.useSink then

@@ -30,7 +30,9 @@ function mod:OnInitialize()
 			get = function() return self.db.profile[s] or "LEFT" end,
 			set = function(info, v)
 				self.db.profile[s] = v
-				f:SetJustifyH(v)
+				if f and f.SetJustifyH then
+					f:SetJustifyH(v)
+				end
 			end
 		}
 	end

@@ -54,35 +54,37 @@ end
 function mod:AddChannels(...)
 	for i = 1, select("#", ...), 3 do
 		local id, name = select(i, ...)
-		self.db.profile.colors[name] = self.db.profile.colors[name] or {}
-		if not self.db.profile.colors[name].r then
-			local r, g, b = GetMessageTypeColor(type(id) == "number" and ("CHANNEL" .. id) or id)
-			self.db.profile.colors[name].r = r
-			self.db.profile.colors[name].g = g
-			self.db.profile.colors[name].b = b
-		end
-		if not options[name:gsub(" ", "_")] then
-			options[name:gsub(" ", "_")] = {
-				type = "color",
-				name = name,
-				desc = L["Select a color for this channel"],
-				order = type(id) == "number" and (50 + id) or 48,
-				get = function()
-					local c = self.db.profile.colors[name]
-					if c then
-						return c.r, c.g, c.b
-					else
-						return GetMessageTypeColor(type(id) == "number" and ("CHANNEL" .. id) or id)
+		if id and name and type(name) == "string" and name ~= "" then
+			self.db.profile.colors[name] = self.db.profile.colors[name] or {}
+			if not self.db.profile.colors[name].r then
+				local r, g, b = GetMessageTypeColor(type(id) == "number" and ("CHANNEL" .. id) or id)
+				self.db.profile.colors[name].r = r
+				self.db.profile.colors[name].g = g
+				self.db.profile.colors[name].b = b
+			end
+			if not options[name:gsub(" ", "_")] then
+				options[name:gsub(" ", "_")] = {
+					type = "color",
+					name = name,
+					desc = L["Select a color for this channel"],
+					order = type(id) == "number" and (50 + id) or 48,
+					get = function()
+						local c = self.db.profile.colors[name]
+						if c then
+							return c.r, c.g, c.b
+						else
+							return GetMessageTypeColor(type(id) == "number" and ("CHANNEL" .. id) or id)
+						end
+					end,
+					set = function(info, r, g, b)
+						self.db.profile.colors[name] = self.db.profile.colors[name] or {}
+						self.db.profile.colors[name].r = r
+						self.db.profile.colors[name].g = g
+						self.db.profile.colors[name].b = b
+						ChangeChatColor(type(id) == "number" and ("CHANNEL" .. id) or id, r, g, b);
 					end
-				end,
-				set = function(info, r, g, b)
-					self.db.profile.colors[name] = self.db.profile.colors[name] or {}
-					self.db.profile.colors[name].r = r
-					self.db.profile.colors[name].g = g
-					self.db.profile.colors[name].b = b
-					ChangeChatColor(type(id) == "number" and ("CHANNEL" .. id) or id, r, g, b);
-				end
-			}
+				}
+			end
 		end
 	end
 end
@@ -90,8 +92,8 @@ end
 function mod:CHAT_MSG_CHANNEL_NOTICE(evt, notice, _, _, fullname, _, _, channelType, channelNumber, channelName)
 	if notice == "YOU_JOINED" and channelName and not Chatter.IsSecretValue(channelName) and not Chatter.IsSecretValue(channelNumber) then
 		self:AddChannels(GetChannelList())
-		channelName = channelName:match("^(%w+)")
-		local c = channelName and self.db.profile.colors[channelName]
+		local baseName = channelName:match("^([^%s%-]+)") or channelName
+		local c = self.db.profile.colors[channelName] or self.db.profile.colors[baseName]
 		if c then
 			ChangeChatColor("CHANNEL" .. channelNumber, c.r, c.g, c.b);
 		end
@@ -102,7 +104,7 @@ function mod:UPDATE_CHAT_COLOR(evt, chan, r, g, b)
 	if chan and not Chatter.IsSecretValue(chan) then
 		local num = tonumber(chan:match("(%d+)$"))
 		local channelNum = num and select(2, GetChannelName(num))
-		local name = channelNum and not Chatter.IsSecretValue(channelNum) and channelNum:match("^(%w+)") or chan
+		local name = (channelNum and not Chatter.IsSecretValue(channelNum) and (channelNum:match("^([^%s%-]+)") or channelNum)) or chan
 		self.db.profile.colors[name] = self.db.profile.colors[name] or {}
 		self.db.profile.colors[name].r = r
 		self.db.profile.colors[name].g = g

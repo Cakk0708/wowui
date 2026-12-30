@@ -64,8 +64,15 @@ function mod:Info()
 end
 
 function mod:SendChatMessage(input)
-	if UnitIsPlayer("target") and (UnitCanAssist("player", "target") or UnitIsCharmed("target"))then
-		Chatter.SendChatMessage(input, "WHISPER", nil, UnitName("target"))
+	if UnitIsPlayer("target") and (UnitCanAssist("player", "target") or UnitIsCharmed("target")) then
+		local unitname, realm = UnitName("target")
+		if unitname then
+			unitname = gsub(unitname, " ", "")
+			if realm and strlen(realm) > 2 then
+				unitname = unitname .. "-" .. gsub(realm, " ", "")
+			end
+			Chatter.SendChatMessage(input, "WHISPER", nil, unitname)
+		end
 	end
 end
 
